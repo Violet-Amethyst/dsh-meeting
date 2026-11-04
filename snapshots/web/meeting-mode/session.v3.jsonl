@@ -1,0 +1,10 @@
+{"type":"session","version":3,"id":"{{session:1}}","createdAt":1786406400000,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0}
+{"type":"session/end-seed","data":{}}
+{"type":"permission/preset","data":{"preset":"workspace-write"}}
+{"type":"sandbox/mode","data":{"mode":"workspace-write"}}
+{"type":"approval/policy","data":{"policy":"ask"}}
+{"type":"meeting/start","data":{"meetingId":"meeting-fixture","provider":"browser-test","providerLabel":"Browser test ASR","language":"en","sources":{"mic":true,"others":true}}}
+{"type":"meeting/segment","data":{"meetingId":"meeting-fixture","source":"mic","speaker":"me","text":"Please confirm the next step.","startMs":0,"endMs":1000}}
+{"type":"meeting/segment","data":{"meetingId":"meeting-fixture","source":"others","speaker":"S1","text":"We will review the proposal tomorrow.","startMs":1000,"endMs":3000}}
+{"type":"meeting/stop","data":{"meetingId":"meeting-fixture","reason":"user","segments":2}}
+{"type":"session/end-seed","data":{}}

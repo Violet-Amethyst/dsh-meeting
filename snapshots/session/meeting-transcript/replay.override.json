@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "text" },
+      { "type": "text-delta", "index": 0, "text": "Launch is set for the 14th; me: release notes by Thursday (two days early for marketing); S1 confirmed engineering is green." },
+      { "type": "block-end", "index": 0, "block": { "type": "text", "text": "Launch is set for the 14th; me: release notes by Thursday (two days early for marketing); S1 confirmed engineering is green." } },
+      { "type": "usage", "usage": { "inputTokens": 40, "outputTokens": 30 } },
+      { "type": "finish", "reason": { "kind": "stop" } }
+    ]
+  }
+]

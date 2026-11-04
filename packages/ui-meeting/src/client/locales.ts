@@ -1,0 +1,103 @@
+/** Copy owned by the meeting feature. */
+import type {} from '@deepseek-ai/dsh-client-ui-slots'
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface LocaleNamespaceMap {
+    meeting: keyof typeof zh
+  }
+}
+
+/** Simplified Chinese meeting copy. */
+export const zh = {
+  assistTextTest: '文字提问测试（无需录音）', assistTestQuestion: '文字测试问题', assistTestSend: '发送测试问题',
+  assistReplyStyle: '回答长度：最多 {sentences} 句 · 英文最多 {words} 词 · 可在对话中修改',
+  assistContext: '背景：当前对话 + {count} 份缓存资料 · 笔记可选',
+  roomMic: '麦克风（现场声音）',
+  allAsOther: '默认按对方发言处理 · 可触发即时应答。',
+  voiceMatchMode: '声纹比对成功才标为「我」，其他发言按对方处理。',
+  voiceChecking: '正在检查声纹…', voiceStored: '我的声纹已录制',
+  voiceStoredInactive: '我的声纹已保存 · 校验引擎未接入，当前全部按对方处理',
+  noteUpdating: '正在整理背景…', noteUnprepared: '补充笔记未保存 · 对话资料仍可用于协助',
+  noteTitle: '背景 Note', noteClose: '收起', noteResizeLeft: '拖动左下角调整 Note 大小', noteResizeRight: '拖动右下角调整 Note 大小', noteLocked: '即时应答 · 可手动保存或重新生成', noteSaved: '已保存 · 版本 {version}', notePinned: '已保存并锁定 · 版本 {version} · 自动更新已暂停', noteEmpty: '协助会自动使用当前对话和已读项目资料；这里可补充或整理背景。', noteRefresh: '重新生成', assistRunning: '辅助已启用 · 使用当前对话与项目资料',
+  assistView: '辅助', assistMode: '辅助模式', assistObserve: '观察辅助', assistInstant: '即时应答',
+  assistUnavailable: '辅助准备就绪 · 尚未接入回答模型', assistEmpty: '开始会议后显示发言；观察辅助整理背景，即时应答生成可直接说出的回复。',
+  assistModel: '模型', assistReasoning: '推理', assistModelDefault: '默认 · {model}', assistModelChat: '跟随对话模型', assistModelLoading: '正在加载模型…', assistProviderDefault: '模型默认',
+  assistAI: 'AI 代我回答', assistUnknown: '未知发言人',
+  assistStatus_pending: '等待中', assistStatus_complete: '已完成', assistStatus_failed: '失败',
+  assistStatus_cancelled: '已取消', assistStatus_stale: '已过时',
+  assistCodeCopy: '复制', assistCodeCopied: '已复制', assistFootnotes: '脚注',
+  title: '会议模式', description: '实时转录会议并区分发言人', view: '会议', meetingTitle: '会议 {m}月{d}日 {HH}:{mm}',
+  provider: '识别服务', refineProvider: '校准服务', language: '语言',
+  sources: '音频来源', mic: '我的麦克风', micDevice: '麦克风设备', micDefault: '系统默认',
+  others: '对方声音', othersDisplay: '系统声音（桌面）/ 共享音频（浏览器）', othersDevice: '输入设备（虚拟声卡）',
+  start: '开始会议', starting: '正在连接识别服务…', stop: '结束会议', stopping: '正在结束…',
+  recording: '录制中', stopped: '会议已结束', idle: '尚未开始', disconnected: '与主机的连接已断开。', reconnect: '重新连接',
+  refineRunning: '完整校准中：{provider}', refineDone: '已完整校准：{provider}', refineFailed: '完整校准失败：{message}', refineUpTo: '已校准至 {time}：{provider}', refineButton: '完整校准录音', correctedUpTo: 'DeepSeek 已校正至 {time}', correctFailed: 'DeepSeek 校正失败：{message}', vocabulary: '会议词典（已确认 {count}）', vocabularyHint: '已确认的词会让识别优先听成它，并在校正时使用；候选词只在校正时参考。会议中自动学到的专有名词会出现在这里。', vocabularyTerm: '正确写法', vocabularyHeardAs: '常被听成（逗号分隔，可留空）', vocabularyAdd: '添加', vocabularyEmpty: '还没有词。', vocabularyConfirmed: '已确认', vocabularyCandidate: '候选', vocabularyWas: '曾被听成：{list}', vocabularyConfirm: '确认', vocabularyDelete: '删除', vocabularyFailed: '词典操作失败：{message}', refineHint: '用整段录音重新转写，替换实时记录。',
+  segments: '{count} 段已记录', partial: '识别中…', noTranscript: '还没有会议记录。选择右侧的音频来源和识别服务，然后开始会议。',
+  me: '我', keys: 'API 密钥', keyConfigured: '已配置', keyMissing: '未配置', keySave: '保存', keyPlaceholder: '粘贴 {ref}',
+  keySaved: '密钥已保存。', keyFailed: '保存密钥失败：{message}',
+  uplink: '音频通道', uplinkConnecting: '连接中', uplinkOpen: '已连接', uplinkClosed: '已断开',
+  captureFailed: '无法采集「{source}」：{message}',
+  capturePermission: '浏览器拒绝了访问权限，请在地址栏允许麦克风或共享。', captureNoAudio: '共享时没有勾选「共享音频」，请重新共享并勾选。', captureUnavailable: '此浏览器不支持音频采集。',
+  captureEnded: '「{source}」的采集已停止。',
+  alreadyActive: '这个会话已经在录制会议。', providerFailed: '识别服务无法连接：{message}', unavailable: '会议不存在或已结束。',
+  followEnded: '会议状态流已结束，请重新连接。', invalidFrame: '会议状态传输异常，请重新连接。',
+  hint: '仅采集音频，不录制视频；声音发送给所选识别服务。系统声音可能包含其他应用，请关闭无关音源。记录显示在「会议」视图中。', durationLabel: '开始于 {time}', level: '音量',
+  language_en: '英语', language_zh: '中文',
+  headphones: '我戴着耳机', headphonesHint: '不戴耳机时，麦克风声音会用你录制的声纹逐段校验，避免把别人的话记成你说的。',
+  enrollTitle: '声纹校验', enrollButton: '录制我的声音', enrollAgain: '重新录制', enrollRecording: '录制中… {seconds}/{total} 秒', enrollSaving: '正在保存…',
+  enrollDone: '已录制。', enrollFailed: '录制失败：{message}', enrolled: '已录制声纹', notEnrolled: '尚未录制声纹',
+  enrollPrompt: '点击录制后，用平时说话的语速朗读下面这段中英文：',
+  recordings: '录音', recordingsEmpty: '还没有保存的录音。结束会议后，录音会出现在这里。', recordingDownload: '下载',
+  recordingWhen: '{m}月{d}日 {HH}:{mm}', recordingFailed: '下载失败：{message}',
+  enrollScript: 'Hi, this is my voice for meeting verification. I often switch between English and Chinese in the same conversation. 你好，这是我用来做会议声纹校验的声音，我平时说话经常中英文混着说。',
+} satisfies Record<string, string>
+
+/** English meeting copy. */
+export const en = {
+  assistTextTest: 'Test a typed question (no recording)', assistTestQuestion: 'Text test question', assistTestSend: 'Send test question',
+  assistReplyStyle: 'Reply length: up to {sentences} sentences · {words} English words · Set preferences in Chat',
+  assistContext: 'Context: Chat + {count} cached sources · Note optional',
+  roomMic: 'Microphone (room audio)',
+  allAsOther: 'Speech is treated as other participants by default and can trigger Instant replies.',
+  voiceMatchMode: 'Only a voiceprint match is labelled me; other speech is treated as other participants.',
+  voiceChecking: 'Checking voice enrollment…', voiceStored: 'My voiceprint is recorded',
+  voiceStoredInactive: 'My voiceprint is saved. Verification is unavailable; all speech is treated as other participants.',
+  noteUpdating: 'Updating background…', noteUnprepared: 'No supplemental Note · Chat context remains available',
+  noteTitle: 'Background Note', noteClose: 'Close', noteResizeLeft: 'Resize Note from bottom left', noteResizeRight: 'Resize Note from bottom right', noteLocked: 'Instant mode · Save or regenerate manually', noteSaved: 'Saved · Version {version}', notePinned: 'Saved and locked · Version {version} · Automatic updates paused', noteEmpty: 'Assist automatically uses Chat and prepared project sources. Add or summarize background here.', noteRefresh: 'Regenerate', assistRunning: 'Assist enabled · Uses Chat and prepared project context',
+  assistView: 'Assist', assistMode: 'Assist mode', assistObserve: 'Observe', assistInstant: 'Instant',
+  assistUnavailable: 'Assist ready · Answer model not connected', assistEmpty: 'Start a meeting to see speech. Observe updates background; Instant drafts replies you can say aloud.',
+  assistModel: 'Model', assistReasoning: 'Reasoning', assistModelDefault: 'Default · {model}', assistModelChat: 'Follow Chat model', assistModelLoading: 'Loading models…', assistProviderDefault: 'Model default',
+  assistAI: 'Suggested reply', assistUnknown: 'Unknown speaker',
+  assistStatus_pending: 'Pending', assistStatus_complete: 'Complete', assistStatus_failed: 'Failed',
+  assistStatus_cancelled: 'Cancelled', assistStatus_stale: 'Stale',
+  assistCodeCopy: 'Copy', assistCodeCopied: 'Copied', assistFootnotes: 'Footnotes',
+  title: 'Meeting mode', description: 'Transcribe a meeting live with speaker labels', view: 'Meeting', meetingTitle: 'Meeting {m}/{d} {HH}:{mm}',
+  provider: 'Speech provider', refineProvider: 'Re-transcription provider', language: 'Language',
+  sources: 'Audio sources', mic: 'My microphone', micDevice: 'Microphone', micDefault: 'System default',
+  others: 'Other participants', othersDisplay: 'System audio (desktop) / shared audio (browser)', othersDevice: 'Input device (virtual audio)',
+  start: 'Start meeting', starting: 'Connecting to the speech provider…', stop: 'End meeting', stopping: 'Ending…',
+  recording: 'Recording', stopped: 'Meeting ended', idle: 'Not started', disconnected: 'Disconnected from the Host.', reconnect: 'Reconnect',
+  refineRunning: 'Full-recording pass running: {provider}', refineDone: 'Re-transcribed from the full recording: {provider}', refineFailed: 'Full-recording pass failed: {message}', refineUpTo: 'Re-transcribed up to {time}: {provider}', refineButton: 'Re-transcribe recording', correctedUpTo: 'Corrected by DeepSeek up to {time}', correctFailed: 'DeepSeek correction failed: {message}', vocabulary: 'Meeting vocabulary ({count} confirmed)', vocabularyHint: 'Confirmed terms are favoured by recognition and used in correction; candidates only guide correction. Names learned during meetings appear here.', vocabularyTerm: 'Correct spelling', vocabularyHeardAs: 'Often heard as (comma-separated, optional)', vocabularyAdd: 'Add', vocabularyEmpty: 'No terms yet.', vocabularyConfirmed: 'Confirmed', vocabularyCandidate: 'Candidate', vocabularyWas: 'Heard as: {list}', vocabularyConfirm: 'Confirm', vocabularyDelete: 'Delete', vocabularyFailed: 'Vocabulary action failed: {message}', refineHint: 'Transcribes the whole recording again and replaces the live transcript.',
+  segments: '{count} segments recorded', partial: 'Transcribing…', noTranscript: 'No meeting transcript yet. Open Meeting mode in the right sidebar and start recording.',
+  me: 'me', keys: 'API keys', keyConfigured: 'Configured', keyMissing: 'Not configured', keySave: 'Save', keyPlaceholder: 'Paste {ref}',
+  keySaved: 'Key saved.', keyFailed: 'Saving the key failed: {message}',
+  uplink: 'Audio channel', uplinkConnecting: 'Connecting', uplinkOpen: 'Connected', uplinkClosed: 'Disconnected',
+  captureFailed: 'Could not capture “{source}”: {message}',
+  capturePermission: 'The browser refused access. Allow the microphone or the share in the address bar.', captureNoAudio: 'The share carried no audio. Share again with “Share audio” enabled.', captureUnavailable: 'This browser cannot capture audio.',
+  captureEnded: 'Capture of “{source}” stopped.',
+  alreadyActive: 'This Session is already recording a meeting.', providerFailed: 'The speech provider could not connect: {message}', unavailable: 'The meeting no longer exists.',
+  followEnded: 'The meeting state stream ended. Reconnect to continue.', invalidFrame: 'The meeting state could not be received. Reconnect to recover it.',
+  hint: 'Audio only, no video recording. Audio goes to the selected speech provider. System audio may include other apps; close unrelated sound sources. The transcript appears in the “Meeting” view.', durationLabel: 'Started {time}', level: 'Level',
+  language_en: 'English', language_zh: 'Chinese',
+  headphones: 'I am wearing headphones', headphonesHint: 'Without headphones, mic audio is checked segment by segment against your recorded voice, so someone else’s words are not logged as yours.',
+  enrollTitle: 'Voice verification', enrollButton: 'Record my voice', enrollAgain: 'Record again', enrollRecording: 'Recording… {seconds}/{total}s', enrollSaving: 'Saving…',
+  enrollDone: 'Recorded.', enrollFailed: 'Recording failed: {message}', enrolled: 'Voice recorded', notEnrolled: 'No voice recorded yet',
+  enrollPrompt: 'After you press record, read this English and Chinese passage aloud at your normal pace:',
+  recordings: 'Recordings', recordingsEmpty: 'No saved recordings yet. They appear here after a meeting ends.', recordingDownload: 'Download',
+  recordingWhen: '{m}/{d} {HH}:{mm}', recordingFailed: 'Download failed: {message}',
+  enrollScript: 'Hi, this is my voice for meeting verification. I often switch between English and Chinese in the same conversation. 你好，这是我用来做会议声纹校验的声音，我平时说话经常中英文混着说。',
+} satisfies Record<keyof typeof zh, string>
+
+/** Locale namespace registered by the plugin. */
+export const NS = 'meeting'

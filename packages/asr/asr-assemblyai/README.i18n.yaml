@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/asr/asr-assemblyai/README.md
+README.md: d5d77b6a5f91ea6f8ea7599b33c9374cb1773f7f
+README.zh.md: 16b78e10c4e6ef3528e5460657d0ac66fe4f3f01

@@ -1,0 +1,23 @@
+# Meeting transcript snapshot: mount the ASR seam and the meeting controller
+# on the headless profile with a scripted provider recorded before the turn.
+- id: system-prompt
+  name: '@deepseek-ai/dsh-system-prompt'
+  config:
+    personaPrefix: |
+      You are a coding assistant powered by the {{model}} model. Your working directory is {{cwd}}.
+
+      Verify your work by running the code or tests. Keep answers brief and factual.
+
+- insert:
+    - id: asr
+      name: '@deepseek-ai/dsh-asr'
+    - id: meeting-controller
+      name: '@deepseek-ai/dsh-api-meeting-controller'
+      config:
+        defaultProvider: snapshot
+        defaultLanguage: en
+        maxFrameBytes: 65536
+        maxBufferedBytes: 1048576
+        contextMaxChars: 20000
+    - id: snapshot-meeting
+      name: '../../../packages/api/meeting-controller/tests/fixtures/snapshot-meeting.ts'

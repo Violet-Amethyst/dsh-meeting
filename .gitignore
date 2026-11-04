@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+*.log
+*.tgz
+
+# tsc output of the source packages; mode/lib stays tracked so the plugin installs from a git spec
+packages/**/lib/
+
+# local verification screenshots contain real session content
+mode/*.jpg
+
+# machine-specific launchd deployment: home paths and the tailnet host name
+mode/runtime/background-web.json
+mode/runtime/*.plist
+
+.env
+.env.*

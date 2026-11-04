@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/asr/voiceprint-camplusplus/README.md
+README.md: c293b17e2e2c7178668dd7fe1a2f839502264f2d
+README.zh.md: 330dd61461ad787701b85dbe499aabdfaca21327

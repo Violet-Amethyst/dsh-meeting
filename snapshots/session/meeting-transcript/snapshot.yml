@@ -1,0 +1,10 @@
+version: 1
+scenario: meeting-transcript
+profile: headless
+composition: meeting-transcript
+recording: authored
+header:
+  class: meeting-transcript
+  pin: true
+replay:
+  override: true

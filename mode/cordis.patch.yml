@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-meeting-mode
+      name: dsh-meeting-mode
+      config:
+        defaultProvider: assemblyai
+        refineProvider: assemblyai
+        defaultLanguage: en

@@ -1,0 +1,44 @@
+{
+  "name": "@deepseek-ai/dsh-voiceprint-camplusplus",
+  "description": "Local speaker-verification provider for ctx.voiceprint: 3D-Speaker's CAM++ embedding model run in-process through sherpa-onnx-node, with one-time model download and caching",
+  "version": "0.1.6-alpha.2",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/asr/voiceprint-camplusplus"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/dsh-voiceprint": "workspace:^"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-home-paths": "workspace:^",
+    "@deepseek-ai/dsh-lazy-require": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^",
+    "sherpa-onnx-node": "^1.13.8"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/dsh-voiceprint": "workspace:^"
+  }
+}

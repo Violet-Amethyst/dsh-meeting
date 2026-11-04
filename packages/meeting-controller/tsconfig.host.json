@@ -1,0 +1,69 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/assistant-data.ts", "src/assistant-host.ts", "src/assistant-llm.ts", "src/assistant-projection.ts", "src/assistant-runtime.ts", "src/assistant-turns.ts",
+    "src/index.ts",
+    "src/types.ts",
+    "src/audio-uplink.ts",
+    "src/mic-verification.ts",
+    "src/recorder.ts",
+    "src/projection.ts"
+  ],
+  "references": [
+    { "path": "../../settings/settings" },
+    { "path": "../session-controller/tsconfig.host.json" },
+    { "path": "../../core/agent-default-model" },
+    { "path": "../../llm/llm" },
+    { "path": "../gateway/tsconfig.host.json" },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../core/system-prompt"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../asr/asr"
+    },
+    {
+      "path": "../../asr/voiceprint"
+    },
+    {
+      "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../util/crypto"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../../host/webserver"
+    }
+  ]
+}

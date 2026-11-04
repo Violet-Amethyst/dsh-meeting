@@ -1,0 +1,95 @@
+{
+  "formatVersion": 1,
+  "roots": [
+    {
+      "key": "event:meeting-assistant/note",
+      "kind": "event",
+      "event": "meeting-assistant/note",
+      "surface": false,
+      "digest": "97a97c1eeafaa0e7ce806357a85d782ca05369efe2a91da39c2d6f60d35f31f2",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 5,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 6,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "coveredSeq",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "pinned",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "text",
+                "type": 4,
+                "optional": false
+              },
+              {
+                "name": "version",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "primitive",
+            "type": "boolean"
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "literal",
+            "value": "meeting-assistant/note"
+          }
+        ]
+      }
+    }
+  ],
+  "types": []
+}
