@@ -1327,7 +1327,7 @@ if (typeof document !== "undefined") {
   tag.textContent = css;
   document.head.appendChild(tag);
 }
-var meeting_default = { "ok": "UFtPkG_ok", "emptyView": "UFtPkG_emptyView", "legend": "UFtPkG_legend", "keyRow": "UFtPkG_keyRow", "enrollScript": "UFtPkG_enrollScript", "recordingDot": "UFtPkG_recordingDot", "playerRecording": "UFtPkG_playerRecording", "speaker": "UFtPkG_speaker", "group": "UFtPkG_group", "meter": "UFtPkG_meter", "player": "UFtPkG_player", "speakerMe": "UFtPkG_speakerMe", "speaker1": "UFtPkG_speaker1", "speaker2": "UFtPkG_speaker2", "playerError": "UFtPkG_playerError", "speaker3": "UFtPkG_speaker3", "live": "UFtPkG_live", "rowMe": "UFtPkG_rowMe", "view": "UFtPkG_view", "meeting": "UFtPkG_meeting", "playerToggle": "UFtPkG_playerToggle", "clockButton": "UFtPkG_clockButton", "rowPartial": "UFtPkG_rowPartial", "muted": "UFtPkG_muted", "actions": "UFtPkG_actions", "error": "UFtPkG_error", "status": "UFtPkG_status", "channelName": "UFtPkG_channelName", "keys": "UFtPkG_keys", "meetingHeader": "UFtPkG_meetingHeader", "channel": "UFtPkG_channel", "playMeeting": "UFtPkG_playMeeting", "clock": "UFtPkG_clock", "playerButton": "UFtPkG_playerButton", "text": "UFtPkG_text", "playerSelect": "UFtPkG_playerSelect", "select": "UFtPkG_select", "playerPrimary": "UFtPkG_playerPrimary", "sentenceActive": "UFtPkG_sentenceActive", "partialLine": "UFtPkG_partialLine", "playerSeek": "UFtPkG_playerSeek", "speaker4": "UFtPkG_speaker4", "input": "UFtPkG_input", "sentence": "UFtPkG_sentence", "panel": "UFtPkG_panel", "idleDot": "UFtPkG_idleDot", "playerTime": "UFtPkG_playerTime", "row": "UFtPkG_row" };
+var meeting_default = { "rowMe": "UFtPkG_rowMe", "clock": "UFtPkG_clock", "speaker1": "UFtPkG_speaker1", "playMeeting": "UFtPkG_playMeeting", "text": "UFtPkG_text", "speaker2": "UFtPkG_speaker2", "keyRow": "UFtPkG_keyRow", "speakerMe": "UFtPkG_speakerMe", "playerSelect": "UFtPkG_playerSelect", "sentence": "UFtPkG_sentence", "recordingDot": "UFtPkG_recordingDot", "sentenceActive": "UFtPkG_sentenceActive", "ok": "UFtPkG_ok", "keys": "UFtPkG_keys", "playerSeek": "UFtPkG_playerSeek", "actions": "UFtPkG_actions", "playerError": "UFtPkG_playerError", "legend": "UFtPkG_legend", "speaker3": "UFtPkG_speaker3", "select": "UFtPkG_select", "input": "UFtPkG_input", "partialLine": "UFtPkG_partialLine", "view": "UFtPkG_view", "status": "UFtPkG_status", "panel": "UFtPkG_panel", "live": "UFtPkG_live", "playerButton": "UFtPkG_playerButton", "playerPrimary": "UFtPkG_playerPrimary", "playerToggle": "UFtPkG_playerToggle", "muted": "UFtPkG_muted", "clockButton": "UFtPkG_clockButton", "player": "UFtPkG_player", "row": "UFtPkG_row", "rowPartial": "UFtPkG_rowPartial", "speaker": "UFtPkG_speaker", "emptyView": "UFtPkG_emptyView", "idleDot": "UFtPkG_idleDot", "speaker4": "UFtPkG_speaker4", "enrollScript": "UFtPkG_enrollScript", "channelName": "UFtPkG_channelName", "error": "UFtPkG_error", "group": "UFtPkG_group", "meeting": "UFtPkG_meeting", "meetingHeader": "UFtPkG_meetingHeader", "channel": "UFtPkG_channel", "meter": "UFtPkG_meter", "playerTime": "UFtPkG_playerTime", "playerRecording": "UFtPkG_playerRecording" };
 
 // ../packages/ui-meeting/src/client/MeetingTab.tsx
 var import_jsx_runtime = require("react/jsx-runtime");
@@ -2286,7 +2286,7 @@ if (typeof document !== "undefined") {
   tag.textContent = css2;
   document.head.appendChild(tag);
 }
-var assist_default = { "empty": "lHdAja_empty", "timeline": "lHdAja_timeline", "ai": "lHdAja_ai", "choiceLabel": "lHdAja_choiceLabel", "view": "lHdAja_view", "choiceValue": "lHdAja_choiceValue", "choice": "lHdAja_choice", "chevron": "lHdAja_chevron", "toolbar": "lHdAja_toolbar", "textTest": "lHdAja_textTest", "human": "lHdAja_human", "controls": "lHdAja_controls", "aiBody": "lHdAja_aiBody" };
+var assist_default = { "choiceValue": "lHdAja_choiceValue", "view": "lHdAja_view", "choice": "lHdAja_choice", "toolbar": "lHdAja_toolbar", "choiceLabel": "lHdAja_choiceLabel", "empty": "lHdAja_empty", "textTest": "lHdAja_textTest", "timeline": "lHdAja_timeline", "human": "lHdAja_human", "aiBody": "lHdAja_aiBody", "controls": "lHdAja_controls", "ai": "lHdAja_ai", "chevron": "lHdAja_chevron" };
 
 // ../packages/ui-meeting/src/client/AssistDropdown.tsx
 var import_jsx_runtime4 = require("react/jsx-runtime");
@@ -2520,13 +2520,10 @@ function AssistView({ useTranscript, useAssistantRecords, useAssistant, live, t 
 }
 
 // ../packages/ui-meeting/src/client/MeetingIcon.tsx
+var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
 var import_jsx_runtime10 = require("react/jsx-runtime");
-function MeetingIcon({ size = 22, className }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": "true", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("rect", { x: "9", y: "3", width: "6", height: "11", rx: "3" }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M2.5 8v6M21.5 8v6", opacity: "0.5" })
-  ] });
+function MeetingIcon({ size = 20, className }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_dsh_client_ui_primitives4.IconMicrophoneOutlineRegular, { size, className });
 }
 
 // src/shell.module.css
