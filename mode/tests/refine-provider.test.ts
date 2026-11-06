@@ -1,4 +1,9 @@
 import test from 'node:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { refineProviderFor } from '../../packages/ui-meeting/src/client/provider-choice.ts'
+import { XaiProvider } from '../../packages/asr/asr-xai/src/provider.ts'
 import assert from 'node:assert/strict'
 import { assemblyAiModelName } from '../../packages/asr/asr-assemblyai/src/provider.ts'
 import remoteFace from '../src/remote-face.ts'
@@ -27,4 +32,27 @@ test('both faces carry the chosen re-transcription provider', () => {
     assert.equal(parsed.providers[0].fileLabel, 'AssemblyAI Universal-3.6 Pro')
     assert.equal(parsed.refineProvider, 'assemblyai')
   }
+})
+
+test('choosing a recognition vendor brings its re-transcription, unless it has none', () => {
+  assert.equal(refineProviderFor('xai', ['assemblyai', 'xai'], 'assemblyai'), 'xai')
+  assert.equal(refineProviderFor('assemblyai', ['assemblyai', 'xai'], 'xai'), 'assemblyai')
+  assert.equal(refineProviderFor('streaming-only', ['assemblyai', 'xai'], 'xai'), 'xai')
+})
+
+test('xAI receives the vocabulary as repeated key terms, before the file on a whole-file request', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'xai-keyterm-'))
+  const path = join(home, 'a.wav')
+  await writeFile(path, 'audio')
+  let form: FormData | undefined
+  const provider = new XaiProvider({
+    id: 'xai', credentialRef: 'XAI_API_KEY', resolveApiKey: async () => 'key', endpoint: 'wss://example.invalid/v1/stt', model: 'm', endpointingMs: 400,
+    connectTimeoutMs: 1000, endTimeoutMs: 1000, batchEndpoint: 'https://example.invalid/v1/stt', batchTimeoutMs: 1000,
+    fetch: async (_url: unknown, init: any) => { form = init.body; return new Response(JSON.stringify({ text: '', words: [] })) },
+  } as any)
+  await provider.transcribeFile({ path, language: 'en', diarize: true, vocabulary: [' MoeGo ', 'moego', 'Gingr'], signal: new AbortController().signal } as any)
+  assert.deepEqual(form?.getAll('keyterm'), ['MoeGo', 'Gingr'])
+  const names = [...form!.keys()]
+  assert.ok(names.lastIndexOf('keyterm') < names.indexOf('file'))
+  await rm(home, { recursive: true })
 })

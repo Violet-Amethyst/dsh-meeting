@@ -42,6 +42,8 @@ kind: "package-reference"
 | `maxBufferedBytes` | `1048576` | 每个跟随者被断开前可排队的帧字节数 |
 | `contextMaxChars` | `20000` | 渲染进每次模型请求的转录内容的字符预算 |
 | `meetingsRoot` | `<harness home>/meetings` | 存放所有会议目录与已保存录音的目录 |
+| `sessionsRoot` | `<harness home>/sessions` | JSONL Session 存储根目录，被删除会议的日志从这里移出 |
+| `trashRetentionDays` | `30` | 被删除的会议在 `<meetingsRoot>/.trash` 中保留的天数，到期后由下一次 Host 启动清除 |
 | `recordAudio` | `true` | 是否把录音保存为 WAV 文件；不影响转录 |
 | `correction.enabled` | `true` | 是否由模型校正转录；开启时，停止会议只校正剩余部分，不再重新转写整段录音 |
 | `correction.intervalMs` | `600000` | 会议进行中两次校正之间的毫秒数 |
@@ -65,6 +67,8 @@ kind: "package-reference"
 | `enrollVoice(request)` | 用已注册的声纹提供方注册（或替换）harness 用户的参考声音；没有挂载声纹提供方或请求的 id 未注册时以 `meeting/voice-not-enrolled` 拒绝 |
 | `voiceEnrolled()` | 本部署是否已至少成功执行过一次 `enrollVoice` |
 | `createMeetingDirectory()` | 在 `meetingsRoot` 下新建一个以 Host 本地日期时间命名的会议目录（`2026-09-28-1405`，重名时依次加 `-2`、`-3`、…），返回其绝对路径 |
+| `deleteMeeting(sessionId)` | 把已结束会议的目录和录音移到 `<meetingsRoot>/.trash/<sessionId>`。正在录音、重转或运行的 Session，与其他 Session 共用目录的 Session，以及目录不直接位于 `meetingsRoot` 下的 Session 都会被拒绝。没有 Agent 持有 Session 日志时立即移动，否则在下一次 Host 启动时移动 |
+| `deletedMeetings()` | 返回回收目录中的 Session id，会议列表据此隐藏它们 |
 | `recordings(agentId)` | 该 Session 已保存的录音，按时间先后排列，各带开始时间、时长和大小 |
 | `listVocabulary()` / `saveVocabularyTerm(request)` / `deleteVocabularyTerm(term)` | 读取和编辑会议词典；保存的词保留给定的写法和状态 |
 
@@ -77,6 +81,8 @@ kind: "package-reference"
 ### 会议目录与录音
 
 新建的会议 Session 在 `createMeetingDirectory()` 创建的专属目录中运行，因此会议期间模型写入的文件不会进入代码工作区。开启 `recordAudio` 时，会议录制期间每个通道把原始 PCM16 追加到一个隐藏的分段文件，并按其第一帧到达的时间定位。结束时，两个通道在记录 `meeting/stop` 之前混合成一个单声道 16 kHz 16 位 WAV，文件名为 `<YYYY-MM-DD-HHmmss>-<meetingId>.wav`；保存失败会作为这次停止的 `error` 记录，但不会阻止停止。工作目录是会议目录的 Session 把录音放在该目录的 `recordings/` 中；其他 Session 放在 `<meetingsRoot>/other/<sessionId>/recordings/`。`<meetingsRoot>/.sessions/<sessionId>.path` 记录每个 Session 的录音位置。
+
+录音下载路由支持单个字节范围，媒体元素可以据此跳转；`disposition=inline` 去掉附件响应头，用于页内播放。
 
 `GET` 或 `HEAD` `/api/meeting.recording?sessionId=&meetingId=` 在与 `/api` 相同的信任围栏和 Cookie 之后，以 `audio/wav` 附件形式提供一条录音。id 格式错误时返回 400，没有已完成的录音时返回 404，且不回显 Host 路径。
 

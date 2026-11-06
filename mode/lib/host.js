@@ -3799,6 +3799,19 @@ async function vendorHttpError(vendor, response) {
   const body = (await response.text().catch(() => "")).replace(/\s+/gu, " ").slice(0, 200);
   return new Error(`${vendor} responded ${String(response.status)}${body === "" ? "" : `: ${body}`}`);
 }
+function distinctKeyterms(vocabulary, limit) {
+  const seen = /* @__PURE__ */ new Set();
+  const terms = [];
+  for (const raw of vocabulary ?? []) {
+    const term = raw.trim().replace(/\s+/gu, " ");
+    const key = term.toLowerCase();
+    if (term === "" || term.length > 50 || term.split(" ").length > 6 || seen.has(key)) continue;
+    seen.add(key);
+    terms.push(term);
+    if (terms.length >= limit) break;
+  }
+  return terms;
+}
 
 // ../packages/asr/asr/src/credential.ts
 import { credentialRef } from "@deepseek-ai/dsh-credentials";
@@ -18743,6 +18756,7 @@ function decodeXaiBatch(body) {
   const text = (body.text ?? "").trim();
   return text.length === 0 ? [] : [{ text, startMs: 0, endMs: toMs(body.duration), final: true }];
 }
+var MAX_KEYTERMS = 100;
 var XaiProvider = class {
   /** @param options - endpoint, model, bounds, and key resolution. */
   constructor(options) {
@@ -18770,6 +18784,7 @@ var XaiProvider = class {
     url2.searchParams.set("endpointing", String(this.options.endpointingMs));
     url2.searchParams.set("diarize", request.diarize ? "true" : "false");
     if (request.language !== void 0) url2.searchParams.set("language", request.language);
+    for (const term of distinctKeyterms(request.vocabulary, MAX_KEYTERMS)) url2.searchParams.append("keyterm", term);
     const protocol = {
       readyOnOpen: false,
       farewell: JSON.stringify({ type: "audio.done" }),
@@ -18799,6 +18814,7 @@ var XaiProvider = class {
       form.set("language", request.language);
       form.set("format", "true");
     }
+    for (const term of distinctKeyterms(request.vocabulary, MAX_KEYTERMS)) form.append("keyterm", term);
     form.set("file", await openAsBlob(request.path, { type: "audio/wav" }), "meeting.wav");
     const response = await (this.options.fetch ?? fetch)(this.options.batchEndpoint, {
       method: "POST",
@@ -18962,19 +18978,7 @@ function assemblyAiModelName(model) {
   if (match === null) return model;
   return `Universal-${match[1]}${match[2] === void 0 ? "" : `.${match[2]}`}${match[3] === void 0 ? "" : " Pro"}`;
 }
-function assemblyAiKeyterms(vocabulary, limit) {
-  const seen = /* @__PURE__ */ new Set();
-  const terms = [];
-  for (const raw of vocabulary ?? []) {
-    const term = raw.trim().replace(/\s+/gu, " ");
-    const key = term.toLowerCase();
-    if (term === "" || term.length > 50 || term.split(" ").length > 6 || seen.has(key)) continue;
-    seen.add(key);
-    terms.push(term);
-    if (terms.length >= limit) break;
-  }
-  return terms;
-}
+var assemblyAiKeyterms = distinctKeyterms;
 var AssemblyAiProvider = class {
   /** @param options - endpoint, model, bounds, and key resolution. */
   constructor(options) {
@@ -19107,8 +19111,8 @@ function apply2(ctx, config2) {
 
 // ../packages/meeting-controller/src/index.ts
 import { createReadStream } from "node:fs";
-import { rm as rm2 } from "node:fs/promises";
-import { join as join2 } from "node:path";
+import { rm as rm3 } from "node:fs/promises";
+import { join as join3 } from "node:path";
 import { Readable } from "node:stream";
 import z6 from "@deepseek-ai/schemastery";
 
@@ -20534,6 +20538,10 @@ function splitStretch(fromMs, toMs2, maxSpanMs) {
   return parts;
 }
 
+// ../packages/meeting-controller/src/meeting-trash.ts
+import { mkdir as mkdir2, readFile as readFile2, readdir as readdir2, rename as rename2, rm as rm2, rmdir, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import { basename, dirname, join as join2 } from "node:path";
+
 // ../packages/meeting-controller/src/recorder.ts
 import { createWriteStream } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -20640,6 +20648,20 @@ async function extractWindow(dir, meetingId, fromMs, toMs2, target) {
   if (to - from < BYTES_PER_MS2 * 1e3) return void 0;
   await writeMixed(parts, from, to, target);
   return { fromMs: (from - origin) / BYTES_PER_MS2, toMs: (to - origin) / BYTES_PER_MS2 };
+}
+function parseByteRange(header, size) {
+  const match = header === null ? null : /^bytes=(\d*)-(\d*)$/u.exec(header.trim());
+  if (match === null) return void 0;
+  const [, first = "", last = ""] = match;
+  if (first === "" && last === "") return void 0;
+  if (first === "") {
+    const length = Number(last);
+    return length === 0 || size === 0 ? "unsatisfiable" : { start: Math.max(0, size - length), end: size - 1 };
+  }
+  const start = Number(first);
+  if (start >= size) return "unsatisfiable";
+  const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  return end < start ? "unsatisfiable" : { start, end };
 }
 var MeetingRecorder = class {
   /**
@@ -20791,6 +20813,116 @@ var RecordingStore = class {
   }
 };
 
+// ../packages/meeting-controller/src/meeting-trash.ts
+var MARKER = "deleted.json";
+var MeetingTrash = class {
+  /**
+   * @param meetingsRoot - absolute directory owning every meeting directory.
+   * @param sessionsRoot - absolute root of the JSONL Session store.
+   * @param retentionMs - how long a deleted meeting stays recoverable on disk.
+   */
+  constructor(meetingsRoot, sessionsRoot, retentionMs) {
+    this.meetingsRoot = meetingsRoot;
+    this.sessionsRoot = sessionsRoot;
+    this.retentionMs = retentionMs;
+    this.root = join2(meetingsRoot, ".trash");
+  }
+  meetingsRoot;
+  sessionsRoot;
+  retentionMs;
+  root;
+  /**
+   * @param cwd - a Session's working directory.
+   * @returns whether the directory is one meeting directory, so moving it cannot touch a code workspace or the store's own folders.
+   */
+  ownsMeetingDirectory(cwd) {
+    if (cwd === void 0 || dirname(cwd) !== this.meetingsRoot) return false;
+    const name4 = basename(cwd);
+    return isSafeSegment(name4) && !name4.startsWith(".") && name4 !== "other";
+  }
+  /** @returns the Session ids of every deleted meeting; an absent trash holds none. */
+  async list() {
+    try {
+      return (await readdir2(this.root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    } catch (error51) {
+      if (error51.code === "ENOENT") return [];
+      throw error51;
+    }
+  }
+  /**
+   * Mark a meeting deleted and move its directory, which holds its recordings, into the trash.
+   * @param sessionId - the meeting Session.
+   * @param cwd - its meeting directory, accepted by {@link ownsMeetingDirectory}.
+   * @param now - deletion time in epoch milliseconds.
+   * @throws when the id cannot be a path segment or the directory cannot move; the meeting then stays listed.
+   */
+  async discard(sessionId, cwd, now) {
+    if (!isSafeSegment(sessionId)) throw new Error(`Session id "${sessionId}" cannot name a trash entry`);
+    if (!this.ownsMeetingDirectory(cwd)) throw new Error(`"${cwd}" is not a meeting directory`);
+    const entry = join2(this.root, sessionId);
+    await mkdir2(entry, { recursive: true });
+    await writeFile2(join2(entry, MARKER), JSON.stringify({ deletedAt: now, cwd }));
+    try {
+      await rename2(cwd, join2(entry, "meeting"));
+    } catch (error51) {
+      if (error51.code !== "ENOENT") {
+        await rm2(entry, { recursive: true, force: true });
+        throw error51;
+      }
+    }
+    await rm2(join2(this.meetingsRoot, ".sessions", `${sessionId}.path`), { force: true });
+  }
+  /**
+   * Move a deleted meeting's Session log into its trash entry. The caller guarantees no Agent holds the log.
+   * @param sessionId - the meeting Session.
+   * @returns whether a log moved; `false` when it has already moved or the store holds none.
+   */
+  async moveSessionLog(sessionId) {
+    if (!isSafeSegment(sessionId)) return false;
+    let projects;
+    try {
+      projects = await readdir2(this.sessionsRoot);
+    } catch (error51) {
+      if (error51.code === "ENOENT") return false;
+      throw error51;
+    }
+    for (const project of projects) {
+      const source = join2(this.sessionsRoot, project, sessionId);
+      if (!await isDirectory(source)) continue;
+      await mkdir2(join2(this.root, sessionId), { recursive: true });
+      await rename2(source, join2(this.root, sessionId, "session"));
+      await rmdir(join2(this.sessionsRoot, project)).catch(() => void 0);
+      return true;
+    }
+    return false;
+  }
+  /**
+   * Finish deferred log moves and remove entries past retention.
+   * @param isHeld - whether an Agent currently holds a Session's log.
+   * @param now - current time in epoch milliseconds.
+   * @param warn - receives each entry that could not be processed; the other entries still run.
+   */
+  async sweep(isHeld, now, warn) {
+    for (const sessionId of await this.list()) {
+      try {
+        if (!isHeld(sessionId)) await this.moveSessionLog(sessionId);
+        const { deletedAt } = JSON.parse(await readFile2(join2(this.root, sessionId, MARKER), "utf8"));
+        if (now - deletedAt >= this.retentionMs && !isHeld(sessionId)) await rm2(join2(this.root, sessionId), { recursive: true, force: true });
+      } catch (error51) {
+        warn(`deleted meeting ${sessionId}: ${error51 instanceof Error ? error51.message : String(error51)}`);
+      }
+    }
+  }
+};
+async function isDirectory(path) {
+  try {
+    return (await stat2(path)).isDirectory();
+  } catch (error51) {
+    if (error51.code === "ENOENT") return false;
+    throw error51;
+  }
+}
+
 // ../packages/meeting-controller/src/index.ts
 var MEETING_RECORDING_PATH = "/api/meeting.recording";
 function windowSpeakers(refined, live, fromMs, toMs2) {
@@ -20824,8 +20956,8 @@ function windowSpeakers(refined, live, fromMs, toMs2) {
 var SUPPORTED_LANGUAGES = ["en", "zh"];
 var FALLBACK_LANGUAGE = "en";
 var assistantEffort = z6.union(["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-var _follow_dec, _refineMeeting_dec, _stop_dec, _start_dec, _testAssistantQuestion_dec, _refreshAssistantNote_dec, _saveAssistantNote_dec, _assistantMode_dec, _selectAssistantModel_dec, _followAssistant_dec, _deleteVocabularyTerm_dec, _saveVocabularyTerm_dec, _listVocabulary_dec, _environment_dec, _recordings_dec, _createMeetingDirectory_dec, _voiceEnrolled_dec, _enrollVoice_dec, _a3, _init;
-var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_dec = [Remote], _voiceEnrolled_dec = [Remote], _createMeetingDirectory_dec = [Remote], _recordings_dec = [Remote], _environment_dec = [Remote], _listVocabulary_dec = [Remote], _saveVocabularyTerm_dec = [Remote], _deleteVocabularyTerm_dec = [Remote], _followAssistant_dec = [Remote({ mode: "stream" })], _selectAssistantModel_dec = [Remote], _assistantMode_dec = [Remote], _saveAssistantNote_dec = [Remote], _refreshAssistantNote_dec = [Remote], _testAssistantQuestion_dec = [Remote], _start_dec = [Remote], _stop_dec = [Remote], _refineMeeting_dec = [Remote], _follow_dec = [Remote({ mode: "stream" })], _a3) {
+var _follow_dec, _refineMeeting_dec, _stop_dec, _start_dec, _testAssistantQuestion_dec, _refreshAssistantNote_dec, _saveAssistantNote_dec, _assistantMode_dec, _selectAssistantModel_dec, _followAssistant_dec, _deletedMeetings_dec, _deleteMeeting_dec, _deleteVocabularyTerm_dec, _saveVocabularyTerm_dec, _listVocabulary_dec, _environment_dec, _recordings_dec, _createMeetingDirectory_dec, _voiceEnrolled_dec, _enrollVoice_dec, _a3, _init;
+var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_dec = [Remote], _voiceEnrolled_dec = [Remote], _createMeetingDirectory_dec = [Remote], _recordings_dec = [Remote], _environment_dec = [Remote], _listVocabulary_dec = [Remote], _saveVocabularyTerm_dec = [Remote], _deleteVocabularyTerm_dec = [Remote], _deleteMeeting_dec = [Remote], _deletedMeetings_dec = [Remote], _followAssistant_dec = [Remote({ mode: "stream" })], _selectAssistantModel_dec = [Remote], _assistantMode_dec = [Remote], _saveAssistantNote_dec = [Remote], _refreshAssistantNote_dec = [Remote], _testAssistantQuestion_dec = [Remote], _start_dec = [Remote], _stop_dec = [Remote], _refineMeeting_dec = [Remote], _follow_dec = [Remote({ mode: "stream" })], _a3) {
   /**
    * @param ctx - Host context carrying the ASR registry, projections, and typed Remote.
    * @param config - validated defaults and bounds.
@@ -20841,13 +20973,18 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
     /** Memoized handle on the voiceprint domain; opened at most once, closed on disposal. */
     __publicField(this, "voiceprintDomainOpen");
     __publicField(this, "recordingStore");
+    __publicField(this, "trash");
     /** Durable vocabulary shared by every Session. */
     __publicField(this, "vocabulary");
     if (config2.defaultLanguage !== void 0 && !SUPPORTED_LANGUAGES.includes(config2.defaultLanguage)) {
       throw new Error(`meeting-controller: defaultLanguage "${config2.defaultLanguage}" must be one of ${SUPPORTED_LANGUAGES.join(", ")}`);
     }
     ctx.sessionProjections.register(meetingProjection);
-    this.recordingStore = new RecordingStore(config2.meetingsRoot ?? join2(resolveDshHome(), "meetings"));
+    this.recordingStore = new RecordingStore(config2.meetingsRoot ?? join3(resolveDshHome(), "meetings"));
+    this.trash = new MeetingTrash(this.recordingStore.root, config2.sessionsRoot ?? join3(resolveDshHome(), "sessions"), config2.trashRetentionDays * 864e5);
+    void this.trash.sweep((id) => this.ctx.get("agents")?.get(id) !== void 0, Date.now(), (message) => ctx.logger.warn(message)).catch((error51) => {
+      ctx.logger.warn(`meeting trash sweep failed: ${String(error51)}`);
+    });
     this.vocabulary = new VocabularyStore(ctx, config2.correction);
     this.assistant = config2.assistant ? new AssistantHost(ctx, config2.assistant) : void 0;
     ctx.inject(["systemPrompt"], (scope) => {
@@ -20963,6 +21100,26 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
   }
   async deleteVocabularyTerm(term) {
     await this.vocabulary.remove(term);
+  }
+  async deleteMeeting(sessionId) {
+    const id = sessionId;
+    const records = await this.ctx.get("sessionQuery")?.listSessions();
+    if (records === void 0) throw new RemoteError("meeting/unavailable", "Session listing is unavailable, so the meeting cannot be located", {});
+    const record2 = records.find((item) => item.header.id === id);
+    if (record2 === void 0) throw new RemoteError("meeting/unavailable", `Session "${sessionId}" does not exist`, {});
+    const cwd = record2.header.cwd;
+    if (!this.trash.ownsMeetingDirectory(cwd)) throw new RemoteError("meeting/unavailable", "Only meetings in their own meeting directory can be deleted", {});
+    if (records.some((item) => item.header.id !== id && item.header.cwd === cwd)) throw new RemoteError("meeting/unavailable", "Another Session uses this meeting directory", {});
+    const owner = this.owners.get(id);
+    if (owner?.meeting !== void 0) throw new RemoteError("meeting/unavailable", "Stop the recording before deleting this meeting", {});
+    if (owner?.refining !== void 0) throw new RemoteError("meeting/unavailable", "Wait for the re-transcription to finish before deleting this meeting", {});
+    const agent = this.ctx.get("agents")?.get(id);
+    if (agent?.status === "running") throw new RemoteError("meeting/unavailable", "Wait for the running task to finish before deleting this meeting", {});
+    await this.trash.discard(id, cwd, Date.now());
+    if (agent === void 0 && await this.trash.moveSessionLog(id)) this.ctx.emit("api-session/removed", id);
+  }
+  async deletedMeetings() {
+    return await this.trash.list();
   }
   followAssistant(agent, active, signal) {
     if (!this.assistant) throw new Error("Meeting assistant is not configured");
@@ -21198,7 +21355,7 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
     }
     const base = { meetingId: meeting.info.id, provider: provider.id, providerLabel: provider.fileLabel ?? provider.label };
     const session = owner.agent.session;
-    const target = join2(recorder.dir, `.${meeting.info.id}.window.wav`);
+    const target = join3(recorder.dir, `.${meeting.info.id}.window.wav`);
     const replaceFrom = meeting.refinedUntilMs;
     const job = (async () => {
       try {
@@ -21228,7 +21385,7 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
         if (meeting.abort.signal.aborted || this.lifetime.signal.aborted) return;
         session.append("meeting/refine-failed", { ...base, error: failure instanceof Error ? failure.message : String(failure) });
       } finally {
-        await rm2(target, { force: true });
+        await rm3(target, { force: true });
       }
     })().finally(() => {
       meeting.windowJob = void 0;
@@ -21398,7 +21555,10 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
       agent.session.append("meeting/stop", { meetingId: last.meetingId, reason: "session-closed", segments: last.segments.length });
     })();
   }
-  /** Serve one saved recording as a WAV attachment; errors never echo Host paths. */
+  /**
+   * Serve one saved recording as WAV, honouring byte ranges so a media element can seek; errors never echo Host paths.
+   * `disposition=inline` omits the attachment header for in-page playback.
+   */
   async recordingResponse(request) {
     const query = new URL(request.url).searchParams;
     const sessionId = query.get("sessionId") ?? "";
@@ -21406,15 +21566,21 @@ var MeetingController = class extends (_a3 = TypertRemoteService, _enrollVoice_d
     if (!isSafeSegment(sessionId) || !isSafeSegment(meetingId)) return new Response("missing or invalid sessionId or meetingId", { status: 400 });
     const recording = await this.recordingStore.find(sessionId, meetingId);
     if (recording === void 0) return new Response("recording not found", { status: 404 });
+    const range = parseByteRange(request.headers.get("range"), recording.bytes);
+    if (range === "unsatisfiable") return new Response(null, { status: 416, headers: { "content-range": `bytes */${String(recording.bytes)}` } });
+    const span = range ?? { start: 0, end: recording.bytes - 1 };
     const headers = {
       "content-type": "audio/wav",
-      "content-length": String(recording.bytes),
-      "content-disposition": `attachment; filename="meeting-${recording.fileName.slice(0, 17)}.wav"`,
+      "content-length": String(span.end - span.start + 1),
+      "accept-ranges": "bytes",
+      ...range === void 0 ? {} : { "content-range": `bytes ${String(span.start)}-${String(span.end)}/${String(recording.bytes)}` },
+      ...query.get("disposition") === "inline" ? {} : { "content-disposition": `attachment; filename="meeting-${recording.fileName.slice(0, 17)}.wav"` },
       "cache-control": "no-store"
     };
-    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
-    const body = Readable.toWeb(createReadStream(recording.path));
-    return new Response(body, { status: 200, headers });
+    const status = range === void 0 ? 200 : 206;
+    if (request.method === "HEAD") return new Response(null, { status, headers });
+    const body = Readable.toWeb(createReadStream(recording.path, { start: span.start, end: span.end }));
+    return new Response(body, { status, headers });
   }
   /**
    * Open the voiceprint domain at most once and reuse the handle; a failed open is not cached, so
@@ -21617,6 +21783,8 @@ __decorateElement(_init, 1, "environment", _environment_dec, MeetingController);
 __decorateElement(_init, 1, "listVocabulary", _listVocabulary_dec, MeetingController);
 __decorateElement(_init, 1, "saveVocabularyTerm", _saveVocabularyTerm_dec, MeetingController);
 __decorateElement(_init, 1, "deleteVocabularyTerm", _deleteVocabularyTerm_dec, MeetingController);
+__decorateElement(_init, 1, "deleteMeeting", _deleteMeeting_dec, MeetingController);
+__decorateElement(_init, 1, "deletedMeetings", _deletedMeetings_dec, MeetingController);
 __decorateElement(_init, 1, "followAssistant", _followAssistant_dec, MeetingController);
 __decorateElement(_init, 1, "selectAssistantModel", _selectAssistantModel_dec, MeetingController);
 __decorateElement(_init, 1, "assistantMode", _assistantMode_dec, MeetingController);
@@ -21676,6 +21844,8 @@ __publicField(MeetingController, "Config", z6.object({
   contextMaxChars: z6.number().step(1).min(1).default(2e4),
   micVerificationRetentionMs: z6.number().step(1).min(1e3).default(3e4),
   meetingsRoot: z6.union([z6.string(), z6.const(void 0)]),
+  sessionsRoot: z6.union([z6.string(), z6.const(void 0)]),
+  trashRetentionDays: z6.number().min(0).default(30),
   recordAudio: z6.boolean().default(true),
   autoRefine: z6.boolean().default(true),
   liveRefineIntervalMs: z6.number().step(1).min(0).default(12e4),

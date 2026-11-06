@@ -15176,7 +15176,7 @@ function withTextTest(face) {
   const enroll = items.find((item) => item.method === "enrollVoice");
   if (!environment || !enroll) throw new Error("Meeting environment or voice enrollment invocation is unavailable");
   const termSchema = external_exports.object({ term: external_exports.string(), heardAs: external_exports.array(external_exports.string()).readonly(), status: external_exports.enum(["candidate", "confirmed"]), source: external_exports.enum(["auto", "user"]), meetings: external_exports.number(), updatedAt: external_exports.string() });
-  const vocabularyMethod = (method, line, parameter, result) => ({
+  const addedMethod = (method, line, parameter, result) => ({
     ...parameter === void 0 ? environment : enroll,
     id: `dsh-meeting-mode#meeting/${method}`,
     method,
@@ -15184,12 +15184,14 @@ function withTextTest(face) {
     result: { mode: "strict", typeSymbol: `dsh-meeting-mode#meeting/${method}:result`, create: result },
     sourceLocation: { file: "packages/meeting-controller/src/index.ts", line, column: 3 }
   });
-  const vocabulary = [
-    vocabularyMethod("listVocabulary", 2, void 0, () => external_exports.array(termSchema).readonly()),
-    vocabularyMethod("saveVocabularyTerm", 3, () => external_exports.object({ term: external_exports.string().min(1).max(80), heardAs: external_exports.array(external_exports.string().max(80)).max(20).optional(), status: external_exports.enum(["candidate", "confirmed"]) }), () => external_exports.void()),
-    vocabularyMethod("deleteVocabularyTerm", 4, () => external_exports.string().min(1).max(80), () => external_exports.void())
+  const added = [
+    addedMethod("listVocabulary", 2, void 0, () => external_exports.array(termSchema).readonly()),
+    addedMethod("saveVocabularyTerm", 3, () => external_exports.object({ term: external_exports.string().min(1).max(80), heardAs: external_exports.array(external_exports.string().max(80)).max(20).optional(), status: external_exports.enum(["candidate", "confirmed"]) }), () => external_exports.void()),
+    addedMethod("deleteVocabularyTerm", 4, () => external_exports.string().min(1).max(80), () => external_exports.void()),
+    addedMethod("deleteMeeting", 5, () => external_exports.string().min(1).max(128), () => external_exports.void()),
+    addedMethod("deletedMeetings", 6, void 0, () => external_exports.array(external_exports.string()).readonly())
   ];
-  return { ...face, [key]: [...items.map(extended), test, refine2, ...vocabulary] };
+  return { ...face, [key]: [...items.map(extended), test, refine2, ...added] };
 }
 
 // src/remote-face.ts

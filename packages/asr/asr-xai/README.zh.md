@@ -47,6 +47,8 @@ kind: "package-reference"
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-asr-xai)是所有可接受字段及其 JSDoc 的完整来源。
 
+会议词典以重复的 `keyterm` 参数发送给 xAI，用于流地址和文件表单，上限为厂商规定的 100 个词。xAI 没有提供会中修改的方式，会议期间学到的词从下一条流开始生效。
+
 ### 账户余额
 
 同时设置 `managementKeyEnv` 与 `teamId` 后，提供方会获得一个可选的 `getBalance()` 方法（[dsh-asr](../asr/README.zh.md) 中 `AsrProvider` 的一部分），通过 Management API 的 `GET /v1/billing/teams/{team_id}/prepaid/balance` 获取 xAI 的预付余额——这是与流式识别 `apiKeyEnv` 不同的独立凭据。任一字段缺失时 `getBalance()` 会解析为 `null` 而不是拒绝，因此消费方可以无条件调用它来判断该能力是否已配置。只设置其中一个字段会在插件加载时直接报错失败。

@@ -22,11 +22,49 @@ var client_exports = {};
 __export(client_exports, {
   apply: () => apply3,
   inject: () => inject,
+  isDeletable: () => isDeletable,
   isMeeting: () => isMeeting,
+  launchedAsMeetingApp: () => launchedAsMeetingApp,
   name: () => name
 });
 module.exports = __toCommonJS(client_exports);
-var import_react7 = require("react");
+var import_react8 = require("react");
+
+// src/panels.ts
+var NAV_LIMITS = { min: 180, max: 420 };
+var CONTROLS_LIMITS = { min: 260, max: 600 };
+var MAIN_MIN_WIDTH = 360;
+var storageKey = (name2) => `dsh-meeting:panel:${name2}`;
+function clampPanelWidth(width, limits, current, mainWidth) {
+  const available = current + mainWidth - MAIN_MIN_WIDTH;
+  return Math.round(Math.max(limits.min, Math.min(width, limits.max, available)));
+}
+function parsePanelLayout(text, limits) {
+  let value;
+  try {
+    value = JSON.parse(text ?? "{}");
+  } catch {
+    return { collapsed: false };
+  }
+  if (typeof value !== "object" || value === null) return { collapsed: false };
+  const { width, collapsed } = value;
+  const usable = typeof width === "number" && Number.isFinite(width) && width >= limits.min && width <= limits.max;
+  return { ...usable ? { width } : {}, collapsed: collapsed === true };
+}
+function readPanelLayout(name2, limits) {
+  let text = null;
+  try {
+    text = globalThis.localStorage?.getItem(storageKey(name2)) ?? null;
+  } catch {
+  }
+  return parsePanelLayout(text, limits);
+}
+function writePanelLayout(name2, layout) {
+  try {
+    globalThis.localStorage?.setItem(storageKey(name2), JSON.stringify(layout));
+  } catch {
+  }
+}
 
 // ../packages/meeting-controller/src/client/index.ts
 var import_cordis2 = require("@deepseek-ai/cordis");
@@ -582,6 +620,25 @@ var ClientMeetings = class extends import_cordis2.Service {
     return result.value;
   }
   /**
+   * Delete a finished meeting.
+   * @param sessionId - the meeting Session.
+   * @returns after its files moved to the trash.
+   * @throws when the Host refuses, for example while the meeting records.
+   */
+  async deleteMeeting(sessionId) {
+    const result = await this.remote.deleteMeeting(sessionId);
+    if (!result.ok) throw result.error;
+  }
+  /**
+   * @returns the Session ids of every deleted meeting.
+   * @throws when the Host cannot read the trash.
+   */
+  async deletedMeetings() {
+    const result = await this.remote.deletedMeetings();
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+  /**
    * Resolve one shared assistant model for all Session viewers.
    * @param sessionId - owner of the shared background.
    * @returns its private assistant model.
@@ -731,6 +788,19 @@ var zh = {
   enrolled: "\u5DF2\u5F55\u5236\u58F0\u7EB9",
   notEnrolled: "\u5C1A\u672A\u5F55\u5236\u58F0\u7EB9",
   enrollPrompt: "\u70B9\u51FB\u5F55\u5236\u540E\uFF0C\u7528\u5E73\u65F6\u8BF4\u8BDD\u7684\u8BED\u901F\u6717\u8BFB\u4E0B\u9762\u8FD9\u6BB5\u4E2D\u82F1\u6587\uFF1A",
+  playerPlay: "\u64AD\u653E",
+  playerPause: "\u6682\u505C",
+  playerPrevious: "\u4E0A\u4E00\u53E5",
+  playerNext: "\u4E0B\u4E00\u53E5",
+  playerSeek: "\u64AD\u653E\u4F4D\u7F6E",
+  playerSpeed: "\u64AD\u653E\u901F\u5EA6",
+  playerSentence: "\u9010\u53E5",
+  playerSentenceHint: "\u64AD\u5B8C\u4E00\u53E5\u540E\u6682\u505C\uFF0C\u518D\u6309\u64AD\u653E\u542C\u4E0B\u4E00\u53E5",
+  playerFailed: "\u5F55\u97F3\u65E0\u6CD5\u64AD\u653E\uFF1A{message}",
+  playerPlayFrom: "\u4ECE {time} \u5F00\u59CB\u64AD\u653E",
+  playerRecording: "\u9009\u62E9\u5F55\u97F3",
+  playerPart: "\u7B2C {n} \u6BB5",
+  playerPlayRecording: "\u64AD\u653E\u8FD9\u6BB5\u5F55\u97F3",
   recordings: "\u5F55\u97F3",
   recordingsEmpty: "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u7684\u5F55\u97F3\u3002\u7ED3\u675F\u4F1A\u8BAE\u540E\uFF0C\u5F55\u97F3\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002",
   recordingDownload: "\u4E0B\u8F7D",
@@ -869,6 +939,19 @@ var en = {
   enrolled: "Voice recorded",
   notEnrolled: "No voice recorded yet",
   enrollPrompt: "After you press record, read this English and Chinese passage aloud at your normal pace:",
+  playerPlay: "Play",
+  playerPause: "Pause",
+  playerPrevious: "Previous sentence",
+  playerNext: "Next sentence",
+  playerSeek: "Playback position",
+  playerSpeed: "Playback speed",
+  playerSentence: "One by one",
+  playerSentenceHint: "Pause after each sentence; press Play for the next one",
+  playerFailed: "The recording cannot play: {message}",
+  playerPlayFrom: "Play from {time}",
+  playerRecording: "Choose a recording",
+  playerPart: "Part {n}",
+  playerPlayRecording: "Play this recording",
   recordings: "Recordings",
   recordingsEmpty: "No saved recordings yet. They appear here after a meeting ends.",
   recordingDownload: "Download",
@@ -1203,15 +1286,48 @@ function rms(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
+// ../packages/ui-meeting/src/client/provider-choice.ts
+var PROVIDER_KEY = "dsh-meeting:provider";
+var REFINE_PROVIDER_KEY = "dsh-meeting:refine-provider";
+function read(key) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function write(key, value) {
+  try {
+    globalThis.localStorage?.setItem(key, value);
+  } catch {
+  }
+}
+function rememberedRefineProvider() {
+  return read(REFINE_PROVIDER_KEY);
+}
+function rememberedProvider() {
+  return read(PROVIDER_KEY) || rememberedRefineProvider();
+}
+function rememberRefineProvider(id) {
+  write(REFINE_PROVIDER_KEY, id);
+}
+function refineProviderFor(provider, fileProviderIds, current) {
+  return fileProviderIds.includes(provider) ? provider : current;
+}
+function rememberProviders(provider, refine2) {
+  write(PROVIDER_KEY, provider);
+  if (refine2 !== "") write(REFINE_PROVIDER_KEY, refine2);
+}
+
 // ../packages/ui-meeting/src/client/meeting.module.css
-var css = ".UFtPkG_panel {\n  box-sizing: border-box;\n  height: 100%;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 12px;\n  padding: 12px;\n  font-size: 13px;\n  display: flex;\n  overflow: auto;\n}\n\n.UFtPkG_status {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_recordingDot {\n  corner-shape: round;\n  background: var(--dsw-alias-state-error-primary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_idleDot {\n  corner-shape: round;\n  background: var(--dsw-alias-label-tertiary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_muted {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.UFtPkG_ok {\n  color: #2e9e5b;\n}\n\n.UFtPkG_error {\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 6px;\n  margin: 0;\n  padding: 8px 10px;\n}\n\n.UFtPkG_group {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  margin: 0;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_legend {\n  color: var(--dsw-alias-label-secondary);\n  cursor: default;\n  padding: 0 4px;\n  font-size: 12px;\n}\n\n.UFtPkG_select, .UFtPkG_input {\n  box-sizing: border-box;\n  border: .5px solid var(--dsw-alias-border-l2);\n  width: 100%;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  border-radius: 6px;\n  padding: 6px 8px;\n}\n\n.UFtPkG_actions {\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_live {\n  flex-direction: column;\n  gap: 6px;\n  display: flex;\n}\n\n.UFtPkG_channel {\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_channelName {\n  min-width: 6em;\n  font-weight: 600;\n}\n\n.UFtPkG_meter {\n  flex: 1;\n  height: 8px;\n}\n\n.UFtPkG_partialLine {\n  color: var(--dsw-alias-label-secondary);\n  margin: 0;\n  font-style: italic;\n}\n\n.UFtPkG_keys {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_keyRow {\n  grid-template-columns: 1fr auto;\n  align-items: center;\n  gap: 6px 8px;\n  display: grid;\n}\n\n.UFtPkG_keyRow .UFtPkG_input {\n  grid-column: 1;\n}\n\n.UFtPkG_view {\n  box-sizing: border-box;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 16px;\n  padding: 16px 20px 32px;\n  font-size: 14px;\n  line-height: 1.55;\n  display: flex;\n}\n\n.UFtPkG_emptyView {\n  min-height: 40vh;\n  color: var(--dsw-alias-label-secondary);\n  text-align: center;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  display: flex;\n}\n\n.UFtPkG_meeting {\n  flex-direction: column;\n  gap: 4px;\n  display: flex;\n}\n\n.UFtPkG_meetingHeader {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin-bottom: 8px;\n  padding-bottom: 6px;\n  font-size: 12px;\n  display: flex;\n}\n\n.UFtPkG_row, .UFtPkG_rowMe, .UFtPkG_rowPartial {\n  border-radius: 6px;\n  grid-template-columns: 4em 6em 1fr;\n  gap: 0 10px;\n  margin: 0;\n  padding: 4px 8px;\n  display: grid;\n}\n\n.UFtPkG_rowMe {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_rowPartial {\n  color: var(--dsw-alias-label-secondary);\n  font-style: italic;\n}\n\n.UFtPkG_clock {\n  color: var(--dsw-alias-label-tertiary);\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n}\n\n.UFtPkG_speaker {\n  font-weight: 600;\n}\n\n.UFtPkG_speakerMe {\n  color: #2f6fed;\n}\n\n.UFtPkG_speaker1 {\n  color: #c2410c;\n}\n\n.UFtPkG_speaker2 {\n  color: #7c3aed;\n}\n\n.UFtPkG_speaker3 {\n  color: #0f766e;\n}\n\n.UFtPkG_speaker4 {\n  color: #be185d;\n}\n\n.UFtPkG_text {\n  overflow-wrap: anywhere;\n}\n\n.UFtPkG_enrollScript {\n  border-left: 3px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-module-platform);\n  color: var(--dsw-alias-label-primary);\n  overflow-wrap: anywhere;\n  border-radius: 4px;\n  margin: 0;\n  padding: 8px 10px;\n  line-height: 1.6;\n}\n";
+var css = '.UFtPkG_panel {\n  box-sizing: border-box;\n  height: 100%;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 12px;\n  padding: 12px;\n  font-size: 13px;\n  display: flex;\n  overflow: auto;\n}\n\n.UFtPkG_status {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_recordingDot {\n  corner-shape: round;\n  background: var(--dsw-alias-state-error-primary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_idleDot {\n  corner-shape: round;\n  background: var(--dsw-alias-label-tertiary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_muted {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.UFtPkG_ok {\n  color: #2e9e5b;\n}\n\n.UFtPkG_error {\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 6px;\n  margin: 0;\n  padding: 8px 10px;\n}\n\n.UFtPkG_group {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  margin: 0;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_legend {\n  color: var(--dsw-alias-label-secondary);\n  cursor: default;\n  padding: 0 4px;\n  font-size: 12px;\n}\n\n.UFtPkG_select, .UFtPkG_input {\n  box-sizing: border-box;\n  border: .5px solid var(--dsw-alias-border-l2);\n  width: 100%;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  border-radius: 6px;\n  padding: 6px 8px;\n}\n\n.UFtPkG_actions {\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_live {\n  flex-direction: column;\n  gap: 6px;\n  display: flex;\n}\n\n.UFtPkG_channel {\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_channelName {\n  min-width: 6em;\n  font-weight: 600;\n}\n\n.UFtPkG_meter {\n  flex: 1;\n  height: 8px;\n}\n\n.UFtPkG_partialLine {\n  color: var(--dsw-alias-label-secondary);\n  margin: 0;\n  font-style: italic;\n}\n\n.UFtPkG_keys {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_keyRow {\n  grid-template-columns: 1fr auto;\n  align-items: center;\n  gap: 6px 8px;\n  display: grid;\n}\n\n.UFtPkG_keyRow .UFtPkG_input {\n  grid-column: 1;\n}\n\n.UFtPkG_view {\n  box-sizing: border-box;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 16px;\n  padding: 16px 20px 32px;\n  font-size: 14px;\n  line-height: 1.55;\n  display: flex;\n}\n\n.UFtPkG_emptyView {\n  min-height: 40vh;\n  color: var(--dsw-alias-label-secondary);\n  text-align: center;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  display: flex;\n}\n\n.UFtPkG_meeting {\n  flex-direction: column;\n  gap: 4px;\n  display: flex;\n}\n\n.UFtPkG_meetingHeader {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin-bottom: 8px;\n  padding-bottom: 6px;\n  font-size: 12px;\n  display: flex;\n}\n\n.UFtPkG_player {\n  z-index: 2;\n  border: .5px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base, #fff);\n  border-radius: 10px;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin: -8px 0 0;\n  padding: 8px 10px;\n  display: flex;\n  position: sticky;\n  top: 0;\n}\n\n.UFtPkG_playerButton {\n  width: 32px;\n  height: 32px;\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  justify-content: center;\n  align-items: center;\n  padding: 0;\n  display: inline-flex;\n}\n\n.UFtPkG_playerButton:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_playerButton:disabled {\n  opacity: .4;\n  cursor: default;\n}\n\n.UFtPkG_playerPrimary {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n  border-radius: 50%;\n}\n\n.UFtPkG_playerPrimary:hover {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n}\n\n.UFtPkG_playerSeek {\n  min-width: 120px;\n  accent-color: var(--dsw-alias-label-primary);\n  flex: 160px;\n  margin: 0;\n}\n\n.UFtPkG_playerTime {\n  color: var(--dsw-alias-label-secondary);\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  font-size: 12px;\n}\n\n.UFtPkG_playerSelect {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 12em;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 4px 6px;\n  font-size: 12px;\n}\n\n.UFtPkG_playerRecording {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 100%;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  flex: none;\n  padding: 6px 8px;\n  font-size: 12px;\n  font-weight: 500;\n}\n\n.UFtPkG_playMeeting {\n  border: .5px solid var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  background: none;\n  border-radius: 6px;\n  padding: 2px 8px;\n  font-size: 12px;\n}\n\n.UFtPkG_playMeeting:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_meeting {\n  scroll-margin-top: 72px;\n}\n\n.UFtPkG_playerToggle {\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n  cursor: pointer;\n  align-items: center;\n  gap: 4px;\n  font-size: 12px;\n  display: inline-flex;\n}\n\n.UFtPkG_playerError {\n  color: var(--dsw-alias-state-error-primary, #c0392b);\n  overflow-wrap: anywhere;\n  flex-basis: 100%;\n  margin: 0;\n  font-size: 12px;\n}\n\n.UFtPkG_clockButton {\n  height: fit-content;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  justify-self: start;\n  padding: 0;\n}\n\n.UFtPkG_clockButton:hover {\n  color: var(--dsw-alias-label-primary);\n  text-decoration: underline;\n}\n\n.UFtPkG_sentence {\n  cursor: pointer;\n  border-radius: 3px;\n}\n\n.UFtPkG_sentence:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_sentenceActive, .UFtPkG_sentenceActive:hover {\n  color: #1f1f1f;\n  -webkit-box-decoration-break: clone;\n  box-decoration-break: clone;\n  background: #ffe9a8;\n}\n\n[data-playing="true"] {\n  scroll-margin: 72px 0 180px;\n}\n\n.UFtPkG_row, .UFtPkG_rowMe, .UFtPkG_rowPartial {\n  border-radius: 6px;\n  grid-template-columns: 4em 6em 1fr;\n  gap: 0 10px;\n  margin: 0;\n  padding: 4px 8px;\n  display: grid;\n}\n\n.UFtPkG_rowMe {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_rowPartial {\n  color: var(--dsw-alias-label-secondary);\n  font-style: italic;\n}\n\n.UFtPkG_clock {\n  color: var(--dsw-alias-label-tertiary);\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n}\n\n.UFtPkG_speaker {\n  font-weight: 600;\n}\n\n.UFtPkG_speakerMe {\n  color: #2f6fed;\n}\n\n.UFtPkG_speaker1 {\n  color: #c2410c;\n}\n\n.UFtPkG_speaker2 {\n  color: #7c3aed;\n}\n\n.UFtPkG_speaker3 {\n  color: #0f766e;\n}\n\n.UFtPkG_speaker4 {\n  color: #be185d;\n}\n\n.UFtPkG_text {\n  overflow-wrap: anywhere;\n}\n\n.UFtPkG_enrollScript {\n  border-left: 3px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-module-platform);\n  color: var(--dsw-alias-label-primary);\n  overflow-wrap: anywhere;\n  border-radius: 4px;\n  margin: 0;\n  padding: 8px 10px;\n  line-height: 1.6;\n}\n';
 if (typeof document !== "undefined") {
   const tag = document.createElement("style");
   tag.dataset.plugin = "dsh-meeting-mode";
   tag.textContent = css;
   document.head.appendChild(tag);
 }
-var meeting_default = { "keys": "UFtPkG_keys", "emptyView": "UFtPkG_emptyView", "meetingHeader": "UFtPkG_meetingHeader", "recordingDot": "UFtPkG_recordingDot", "speaker3": "UFtPkG_speaker3", "view": "UFtPkG_view", "rowMe": "UFtPkG_rowMe", "speaker4": "UFtPkG_speaker4", "idleDot": "UFtPkG_idleDot", "panel": "UFtPkG_panel", "row": "UFtPkG_row", "speaker1": "UFtPkG_speaker1", "rowPartial": "UFtPkG_rowPartial", "speaker2": "UFtPkG_speaker2", "actions": "UFtPkG_actions", "channelName": "UFtPkG_channelName", "enrollScript": "UFtPkG_enrollScript", "muted": "UFtPkG_muted", "error": "UFtPkG_error", "group": "UFtPkG_group", "select": "UFtPkG_select", "meeting": "UFtPkG_meeting", "speaker": "UFtPkG_speaker", "ok": "UFtPkG_ok", "partialLine": "UFtPkG_partialLine", "status": "UFtPkG_status", "clock": "UFtPkG_clock", "text": "UFtPkG_text", "channel": "UFtPkG_channel", "legend": "UFtPkG_legend", "keyRow": "UFtPkG_keyRow", "speakerMe": "UFtPkG_speakerMe", "live": "UFtPkG_live", "input": "UFtPkG_input", "meter": "UFtPkG_meter" };
+var meeting_default = { "sentenceActive": "UFtPkG_sentenceActive", "legend": "UFtPkG_legend", "select": "UFtPkG_select", "meter": "UFtPkG_meter", "keyRow": "UFtPkG_keyRow", "playerError": "UFtPkG_playerError", "sentence": "UFtPkG_sentence", "panel": "UFtPkG_panel", "input": "UFtPkG_input", "status": "UFtPkG_status", "view": "UFtPkG_view", "playerPrimary": "UFtPkG_playerPrimary", "text": "UFtPkG_text", "enrollScript": "UFtPkG_enrollScript", "speaker3": "UFtPkG_speaker3", "playerSelect": "UFtPkG_playerSelect", "playerButton": "UFtPkG_playerButton", "rowPartial": "UFtPkG_rowPartial", "speaker1": "UFtPkG_speaker1", "muted": "UFtPkG_muted", "error": "UFtPkG_error", "meetingHeader": "UFtPkG_meetingHeader", "playerTime": "UFtPkG_playerTime", "playerSeek": "UFtPkG_playerSeek", "idleDot": "UFtPkG_idleDot", "keys": "UFtPkG_keys", "playMeeting": "UFtPkG_playMeeting", "rowMe": "UFtPkG_rowMe", "actions": "UFtPkG_actions", "meeting": "UFtPkG_meeting", "channel": "UFtPkG_channel", "playerRecording": "UFtPkG_playerRecording", "clock": "UFtPkG_clock", "partialLine": "UFtPkG_partialLine", "emptyView": "UFtPkG_emptyView", "speaker": "UFtPkG_speaker", "row": "UFtPkG_row", "player": "UFtPkG_player", "speaker2": "UFtPkG_speaker2", "speakerMe": "UFtPkG_speakerMe", "speaker4": "UFtPkG_speaker4", "ok": "UFtPkG_ok", "live": "UFtPkG_live", "channelName": "UFtPkG_channelName", "playerToggle": "UFtPkG_playerToggle", "group": "UFtPkG_group", "clockButton": "UFtPkG_clockButton", "recordingDot": "UFtPkG_recordingDot" };
 
 // ../packages/ui-meeting/src/client/MeetingTab.tsx
 var import_jsx_runtime = require("react/jsx-runtime");
@@ -1223,14 +1339,6 @@ function rememberedLanguage() {
     return LANGUAGES.find((code) => code === value);
   } catch {
     return void 0;
-  }
-}
-var REFINE_PROVIDER_KEY = "dsh-meeting:refine-provider";
-function rememberedRefineProvider() {
-  try {
-    return globalThis.localStorage?.getItem(REFINE_PROVIDER_KEY) ?? "";
-  } catch {
-    return "";
   }
 }
 var FRAMES_PER_SECOND = 10;
@@ -1259,7 +1367,7 @@ function MeetingTab({ useMeetingState, view, browser, credentials, t }) {
   const [othersMode, setOthersMode] = (0, import_react.useState)("display");
   const [othersDevice, setOthersDevice] = (0, import_react.useState)("");
   const [voiceEnrolled, setVoiceEnrolled] = (0, import_react.useState)(void 0);
-  const [provider, setProvider] = (0, import_react.useState)("");
+  const [provider, setProvider] = (0, import_react.useState)(rememberedProvider);
   const [refineProvider, setRefineProvider] = (0, import_react.useState)(rememberedRefineProvider);
   const [language, setLanguage] = (0, import_react.useState)(rememberedLanguage);
   const [devices, setDevices] = (0, import_react.useState)([]);
@@ -1300,7 +1408,7 @@ function MeetingTab({ useMeetingState, view, browser, credentials, t }) {
     };
   }, [browser]);
   const environment = state.environment;
-  const chosenProvider = provider !== "" ? provider : environment?.defaultProvider ?? "";
+  const chosenProvider = (environment?.providers ?? []).some((item) => item.id === provider) ? provider : environment?.defaultProvider ?? "";
   const fileProviders = (environment?.providers ?? []).filter((item) => item.fileLabel !== void 0);
   const chosenRefineProvider = fileProviders.some((item) => item.id === refineProvider) ? refineProvider : environment?.refineProvider ?? "";
   const chosenLanguage = language ?? LANGUAGES.find((code) => code === environment?.defaultLanguage) ?? "en";
@@ -1464,7 +1572,11 @@ function MeetingTab({ useMeetingState, view, browser, credentials, t }) {
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("legend", { className: meeting_default.legend, children: t("provider") }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: meeting_default.select, "aria-label": t("provider"), value: chosenProvider, onChange: (event) => {
-        setProvider(event.target.value);
+        const id = event.target.value;
+        const refine2 = refineProviderFor(id, fileProviders.map((item) => item.id), chosenRefineProvider);
+        setProvider(id);
+        setRefineProvider(refine2);
+        rememberProviders(id, refine2);
       }, children: (environment?.providers ?? []).map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: item.id, children: item.label }, item.id)) })
     ] }),
     fileProviders.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
@@ -1472,10 +1584,7 @@ function MeetingTab({ useMeetingState, view, browser, credentials, t }) {
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: meeting_default.select, "aria-label": t("refineProvider"), value: chosenRefineProvider, onChange: (event) => {
         const id = event.target.value;
         setRefineProvider(id);
-        try {
-          globalThis.localStorage?.setItem(REFINE_PROVIDER_KEY, id);
-        } catch {
-        }
+        rememberRefineProvider(id);
       }, children: fileProviders.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: item.id, children: item.fileLabel }, item.id)) })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
@@ -1780,7 +1889,7 @@ function KeySection({ providers, credentials, t }) {
 }
 
 // ../packages/ui-meeting/src/client/MeetingView.tsx
-var import_react2 = require("react");
+var import_react3 = require("react");
 
 // ../packages/ui-meeting/src/client/meeting-turn-model.ts
 function orderedMeetingSegments(segments) {
@@ -1799,33 +1908,284 @@ function assistTimeline(snapshot, records) {
   const meetingIds = new Set(snapshot.meetings.map((meeting) => meeting.meetingId));
   return [...meetingTurnItems(snapshot), ...records.filter((record2) => meetingIds.has(record2.meetingId))].sort((left, right) => left.createdAt - right.createdAt);
 }
+var MERGE_GAP_MS = 2e3;
+function transcriptRows(segments) {
+  const rows = [];
+  let source;
+  for (const segment of orderedMeetingSegments(segments)) {
+    const part = { key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text };
+    const last = rows.at(-1);
+    if (last !== void 0 && last.speaker === segment.speaker && source === segment.source && segment.startMs - last.endMs <= MERGE_GAP_MS) {
+      rows[rows.length - 1] = { ...last, endMs: Math.max(last.endMs, segment.endMs), text: `${last.text} ${segment.text}`, parts: [...last.parts, part] };
+      continue;
+    }
+    rows.push({ key: part.key, speaker: segment.speaker, startMs: segment.startMs, endMs: segment.endMs, text: segment.text, parts: [part] });
+    source = segment.source;
+  }
+  return rows;
+}
+function playbackTimeline(segments) {
+  return orderedMeetingSegments(segments).map((segment) => ({ key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text })).sort((a, b) => a.startMs - b.startMs);
+}
+function sentenceIndexAt(timeline, ms) {
+  let low = 0;
+  let high = timeline.length;
+  while (low < high) {
+    const middle = low + high >>> 1;
+    if (timeline[middle].startMs <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+// ../packages/ui-meeting/src/client/MeetingPlayer.tsx
+var import_react2 = require("react");
+var import_jsx_runtime2 = require("react/jsx-runtime");
+var SPEEDS = [1, 1.25, 1.5, 2];
+var positionOf = (audio) => (audio?.currentTime ?? 0) * 1e3;
+function useMeetingPlayer(meetings, source, reloadKey) {
+  const audio = (0, import_react2.useRef)(null);
+  const [recordings, setRecordings] = (0, import_react2.useState)([]);
+  const [chosen, setChosen] = (0, import_react2.useState)(void 0);
+  const [activeKey, setActiveKey] = (0, import_react2.useState)(void 0);
+  const [playing, setPlaying] = (0, import_react2.useState)(false);
+  const [oneByOne, setOneByOne] = (0, import_react2.useState)(false);
+  const [error51, setError] = (0, import_react2.useState)(void 0);
+  const pendingStart = (0, import_react2.useRef)(void 0);
+  const stopAt = (0, import_react2.useRef)(void 0);
+  (0, import_react2.useEffect)(() => {
+    if (source === void 0) return;
+    let cancelled = false;
+    void source.list().then(
+      (list) => {
+        if (!cancelled) setRecordings(list);
+      },
+      (failure) => {
+        if (!cancelled) setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [source, reloadKey]);
+  const meetingId = chosen !== void 0 && recordings.some((recording) => recording.meetingId === chosen) ? chosen : recordings.at(-1)?.meetingId;
+  const segments = meetings.find((meeting) => meeting.meetingId === meetingId)?.segments;
+  const timeline = (0, import_react2.useMemo)(() => playbackTimeline(segments ?? []), [segments]);
+  const src = meetingId === void 0 ? void 0 : source?.url(meetingId);
+  const sync = (0, import_react2.useCallback)(() => {
+    const ms = positionOf(audio.current);
+    setActiveKey(timeline[sentenceIndexAt(timeline, ms)]?.key);
+    if (stopAt.current !== void 0 && ms >= stopAt.current) {
+      stopAt.current = void 0;
+      audio.current?.pause();
+    }
+  }, [timeline]);
+  (0, import_react2.useEffect)(() => {
+    if (!playing) return;
+    let frame = requestAnimationFrame(function tick() {
+      sync();
+      frame = requestAnimationFrame(tick);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [playing, sync]);
+  const start = (0, import_react2.useCallback)((element) => {
+    void element.play().catch((failure) => {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    });
+  }, []);
+  const stopFor = (0, import_react2.useCallback)((sentence) => {
+    stopAt.current = oneByOne ? sentence?.endMs : void 0;
+  }, [oneByOne]);
+  const playFrom = (0, import_react2.useCallback)((target, ms) => {
+    const element = audio.current;
+    if (element === null) return;
+    setError(void 0);
+    if (target !== meetingId) {
+      const next = playbackTimeline(meetings.find((meeting) => meeting.meetingId === target)?.segments ?? []);
+      stopFor(next[sentenceIndexAt(next, ms)]);
+      pendingStart.current = ms;
+      setChosen(target);
+      return;
+    }
+    stopFor(timeline[sentenceIndexAt(timeline, ms)]);
+    if (element.readyState === 0) {
+      pendingStart.current = ms;
+      start(element);
+      return;
+    }
+    element.currentTime = ms / 1e3;
+    start(element);
+    sync();
+  }, [meetingId, meetings, start, stopFor, sync, timeline]);
+  const step = (0, import_react2.useCallback)((direction) => {
+    if (meetingId === void 0) return;
+    const index = sentenceIndexAt(timeline, positionOf(audio.current));
+    const target = timeline[Math.max(0, index + direction)];
+    if (target !== void 0) playFrom(meetingId, target.startMs);
+  }, [meetingId, playFrom, timeline]);
+  const toggle = (0, import_react2.useCallback)(() => {
+    const element = audio.current;
+    if (element === null) return;
+    if (!element.paused) {
+      element.pause();
+      return;
+    }
+    setError(void 0);
+    const ms = positionOf(element);
+    const index = sentenceIndexAt(timeline, ms);
+    const current = timeline[index];
+    if (oneByOne && (current === void 0 || ms >= current.endMs - 50)) {
+      step(1);
+      return;
+    }
+    stopFor(current);
+    start(element);
+  }, [oneByOne, start, step, stopFor, timeline]);
+  const audioEvents = (0, import_react2.useMemo)(() => ({
+    onLoadedMetadata: () => {
+      const element = audio.current;
+      const ms = pendingStart.current;
+      if (element === null || ms === void 0) return;
+      pendingStart.current = void 0;
+      element.currentTime = ms / 1e3;
+      start(element);
+    },
+    onPlay: () => {
+      setPlaying(true);
+    },
+    onPause: () => {
+      setPlaying(false);
+      sync();
+    },
+    onSeeked: sync,
+    onError: () => {
+      setPlaying(false);
+      setError(audio.current?.error?.message || `code ${String(audio.current?.error?.code ?? 0)}`);
+    }
+  }), [start, sync]);
+  const choose = (0, import_react2.useCallback)((target) => {
+    pendingStart.current = void 0;
+    stopAt.current = void 0;
+    setActiveKey(void 0);
+    setError(void 0);
+    setChosen(target);
+  }, []);
+  const canPlay = (0, import_react2.useCallback)((target) => recordings.some((recording) => recording.meetingId === target), [recordings]);
+  return { audio, recordings, meetingId, src, activeKey, playing, oneByOne, error: error51, setOneByOne, choose, canPlay, playFrom, step, toggle, audioEvents };
+}
+var pad = (value) => String(value).padStart(2, "0");
+function clock(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(seconds / 3600);
+  const body = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  return hours > 0 ? `${String(hours)}:${body}` : body;
+}
+function Glyph({ d }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("svg", { width: "14", height: "14", viewBox: "0 0 14 14", fill: "currentColor", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d }) });
+}
+function MeetingPlayerBar({ player, t }) {
+  const { audio, recordings, meetingId, src } = player;
+  const [positionMs, setPositionMs] = (0, import_react2.useState)(0);
+  const [speed, setSpeed] = (0, import_react2.useState)(1);
+  const durationMs = recordings.find((recording) => recording.meetingId === meetingId)?.durationMs ?? 0;
+  (0, import_react2.useEffect)(() => {
+    if (audio.current !== null) audio.current.playbackRate = speed;
+  }, [audio, speed, src]);
+  if (src === void 0) return null;
+  const update = () => {
+    setPositionMs((audio.current?.currentTime ?? 0) * 1e3);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: meeting_default.player, role: "group", "aria-label": t("recordings"), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      "audio",
+      {
+        ref: audio,
+        src,
+        preload: "metadata",
+        ...player.audioEvents,
+        onTimeUpdate: () => {
+          update();
+          player.audioEvents.onSeeked();
+        },
+        onSeeked: () => {
+          update();
+          player.audioEvents.onSeeked();
+        },
+        onLoadedMetadata: () => {
+          update();
+          player.audioEvents.onLoadedMetadata();
+        }
+      }
+    ),
+    recordings.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("select", { className: meeting_default.playerRecording, "aria-label": t("playerRecording"), title: t("playerRecording"), value: meetingId, onChange: (event) => {
+      const id = event.target.value;
+      setPositionMs(0);
+      player.choose(id);
+      audio.current?.closest("[data-meeting-view]")?.querySelector(`[data-meeting-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
+    }, children: recordings.map((recording, index) => {
+      const when = new Date(recording.startedAt);
+      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value: recording.meetingId, children: [
+        t("playerPart", { n: String(index + 1) }),
+        " \xB7 ",
+        t("recordingWhen", { m: String(when.getMonth() + 1), d: String(when.getDate()), HH: pad(when.getHours()), mm: pad(when.getMinutes()) }),
+        " \xB7 ",
+        clock(recording.durationMs)
+      ] }, recording.meetingId);
+    }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerPrevious"), title: t("playerPrevious"), onClick: () => {
+      player.step(-1);
+    }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: "M2 2h2v10H2zM12 2v10L5 7z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: `${meeting_default.playerButton} ${meeting_default.playerPrimary}`, "aria-label": t(player.playing ? "playerPause" : "playerPlay"), title: t(player.playing ? "playerPause" : "playerPlay"), onClick: player.toggle, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: player.playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1.5v11L12 7z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerNext"), title: t("playerNext"), onClick: () => {
+      player.step(1);
+    }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: "M10 2h2v10h-2zM2 2v10l7-5z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      "input",
+      {
+        type: "range",
+        className: meeting_default.playerSeek,
+        "aria-label": t("playerSeek"),
+        min: 0,
+        max: durationMs,
+        step: 1e3,
+        value: Math.min(positionMs, durationMs),
+        onChange: (event) => {
+          if (audio.current !== null) audio.current.currentTime = Number(event.target.value) / 1e3;
+          setPositionMs(Number(event.target.value));
+        }
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: meeting_default.playerTime, children: [
+      clock(positionMs),
+      " / ",
+      clock(durationMs)
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("select", { className: meeting_default.playerSelect, "aria-label": t("playerSpeed"), value: speed, onChange: (event) => {
+      setSpeed(Number(event.target.value));
+    }, children: SPEEDS.map((value) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value, children: [
+      value,
+      "\xD7"
+    ] }, value)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: meeting_default.playerToggle, title: t("playerSentenceHint"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", checked: player.oneByOne, onChange: (event) => {
+        player.setOneByOne(event.target.checked);
+      } }),
+      t("playerSentence")
+    ] }),
+    player.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.playerError, role: "alert", children: t("playerFailed", { message: player.error }) })
+  ] });
+}
 
 // ../packages/ui-meeting/src/client/MeetingView.tsx
-var import_jsx_runtime2 = require("react/jsx-runtime");
-var MERGE_GAP_MS = 2e3;
-var pad = (value) => String(value).padStart(2, "0");
+var import_jsx_runtime3 = require("react/jsx-runtime");
+var pad3 = (value) => String(value).padStart(2, "0");
 function formatClock(ms) {
   const seconds = Math.max(0, Math.floor(ms / 1e3));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
-  return hours > 0 ? `${String(hours)}:${pad(minutes)}:${pad(seconds % 60)}` : `${String(minutes)}:${pad(seconds % 60)}`;
-}
-function transcriptRows(segments) {
-  const rows = [];
-  let last;
-  for (const segment of orderedMeetingSegments(segments)) {
-    const continues = last !== void 0 && last.row.speaker === segment.speaker && last.source === segment.source && segment.startMs - last.endMs <= MERGE_GAP_MS;
-    if (last !== void 0 && continues) {
-      last.row = { ...last.row, text: `${last.row.text} ${segment.text}` };
-      last.endMs = Math.max(last.endMs, segment.endMs);
-      rows[rows.length - 1] = last.row;
-      continue;
-    }
-    const row = { key: String(segment.seq), speaker: segment.speaker, startMs: segment.startMs, text: segment.text };
-    rows.push(row);
-    last = { row, endMs: segment.endMs, source: segment.source };
-  }
-  return rows;
+  return hours > 0 ? `${String(hours)}:${pad3(minutes)}:${pad3(seconds % 60)}` : `${String(minutes)}:${pad3(seconds % 60)}`;
 }
 function speakerClasses(speaker) {
   const palette = [meeting_default.speaker1, meeting_default.speaker2, meeting_default.speaker3, meeting_default.speaker4];
@@ -1833,60 +2193,89 @@ function speakerClasses(speaker) {
   const colour = speaker === "me" ? meeting_default.speakerMe : palette[(Number.isFinite(index) && index > 0 ? index - 1 : 0) % palette.length];
   return [meeting_default.speaker, colour].filter((value) => value !== void 0).join(" ");
 }
-function MeetingView2({ useTranscript, useMeetingState, onRefine, t }) {
+function MeetingView2({ useTranscript, useMeetingState, onRefine, recordings, t }) {
   const snapshot = useTranscript((value) => value);
   const live = useMeetingState((value) => value);
-  const end = (0, import_react2.useRef)(null);
+  const end = (0, import_react3.useRef)(null);
   const lastCount = snapshot.meetings.reduce((sum, meeting) => sum + meeting.segments.length, 0);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [lastCount, live.partials]);
+  const stopped = snapshot.meetings.filter((meeting) => meeting.stoppedAt !== void 0).length;
+  const player = useMeetingPlayer(snapshot.meetings, recordings, `${String(stopped)}:${live.phase}`);
+  const view = (0, import_react3.useRef)(null);
+  (0, import_react3.useEffect)(() => {
+    if (player.activeKey !== void 0) view.current?.querySelector('[data-playing="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [player.activeKey]);
   if (snapshot.meetings.length === 0 && live.info === void 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: meeting_default.emptyView, "data-meeting-view": true, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { children: t("noTranscript") }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: meeting_default.emptyView, "data-meeting-view": true, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: t("noTranscript") }) });
   }
   const activeId = live.phase === "recording" ? live.info?.id : void 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: meeting_default.view, "data-meeting-view": true, children: [
-    snapshot.meetings.map((meeting) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(MeetingBlock, { meeting, live: meeting.meetingId === activeId, t, ...onRefine === void 0 ? {} : { onRefine }, children: meeting.meetingId === activeId && live.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("p", { className: meeting_default.rowPartial, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: speakerClasses(partial2.speaker), children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.text, children: partial2.text })
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { ref: view, className: meeting_default.view, "data-meeting-view": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(MeetingPlayerBar, { player, t }),
+    snapshot.meetings.map((meeting) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(MeetingBlock, { meeting, live: meeting.meetingId === activeId, player, t, ...onRefine === void 0 ? {} : { onRefine }, children: meeting.meetingId === activeId && live.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: meeting_default.rowPartial, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: speakerClasses(partial2.speaker), children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.text, children: partial2.text })
     ] }, partial2.source)) }, meeting.meetingId)),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { ref: end })
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { ref: end })
   ] });
 }
-function MeetingBlock({ meeting, live, children, onRefine, t }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: meeting_default.meeting, "data-meeting-id": meeting.meetingId, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("header", { className: meeting_default.meetingHeader, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: live ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: meeting.providerLabel }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.muted, children: t("durationLabel", { time: new Date(meeting.startedAt).toLocaleTimeString() }) }),
-      meeting.stoppedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.muted, children: t("stopped") }),
-      meeting.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.error, children: meeting.error }),
-      meeting.refinement?.state === "running" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.muted, role: "status", children: t("refineRunning", { provider: meeting.refinement.providerLabel }) }),
-      meeting.refinement?.state === "done" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.muted, children: meeting.refinement.upToMs === void 0 ? t("refineDone", { provider: meeting.refinement.providerLabel }) : t("refineUpTo", { provider: meeting.refinement.providerLabel, time: formatClock(meeting.refinement.upToMs) }) }),
-      meeting.stoppedAt !== void 0 && meeting.refinement?.state !== "running" && onRefine !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: meeting_default.muted, onClick: () => {
+function MeetingBlock({ meeting, live, player, children, onRefine, t }) {
+  const rows = (0, import_react3.useMemo)(() => transcriptRows(meeting.segments), [meeting.segments]);
+  const playable = player.canPlay(meeting.meetingId);
+  const activeKey = player.meetingId === meeting.meetingId ? player.activeKey : void 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("section", { className: meeting_default.meeting, "data-meeting-id": meeting.meetingId, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("header", { className: meeting_default.meetingHeader, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: live ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: meeting.providerLabel }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("durationLabel", { time: new Date(meeting.startedAt).toLocaleTimeString() }) }),
+      meeting.stoppedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("stopped") }),
+      playable && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
+        if (player.meetingId === meeting.meetingId && player.playing) player.toggle();
+        else player.playFrom(meeting.meetingId, 0);
+      }, children: t(player.meetingId === meeting.meetingId && player.playing ? "playerPause" : "playerPlayRecording") }),
+      meeting.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: meeting.error }),
+      meeting.refinement?.state === "running" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, role: "status", children: t("refineRunning", { provider: meeting.refinement.providerLabel }) }),
+      meeting.refinement?.state === "done" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: meeting.refinement.upToMs === void 0 ? t("refineDone", { provider: meeting.refinement.providerLabel }) : t("refineUpTo", { provider: meeting.refinement.providerLabel, time: formatClock(meeting.refinement.upToMs) }) }),
+      meeting.stoppedAt !== void 0 && meeting.refinement?.state !== "running" && onRefine !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.muted, onClick: () => {
         onRefine(meeting.meetingId);
       }, children: t("refineButton") }),
-      meeting.refinement?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.error, children: t("refineFailed", { message: meeting.refinement.error ?? "" }) }),
-      meeting.correction?.upToMs !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.muted, children: t("correctedUpTo", { time: formatClock(meeting.correction.upToMs) }) }),
-      meeting.correction?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.error, children: t("correctFailed", { message: meeting.correction.error ?? "" }) })
+      meeting.refinement?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: t("refineFailed", { message: meeting.refinement.error ?? "" }) }),
+      meeting.correction?.upToMs !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("correctedUpTo", { time: formatClock(meeting.correction.upToMs) }) }),
+      meeting.correction?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: t("correctFailed", { message: meeting.correction.error ?? "" }) })
     ] }),
-    transcriptRows(meeting.segments).map((row) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("p", { className: row.speaker === "me" ? meeting_default.rowMe : meeting_default.row, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.clock, children: formatClock(row.startMs) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: speakerClasses(row.speaker), children: row.speaker === "me" ? t("me") : row.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: meeting_default.text, children: row.text })
+    rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: row.speaker === "me" ? meeting_default.rowMe : meeting_default.row, "data-active": row.parts.some((part) => part.key === activeKey), children: [
+      playable ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.clockButton, "aria-label": t("playerPlayFrom", { time: formatClock(row.startMs) }), onClick: () => {
+        player.playFrom(meeting.meetingId, row.startMs);
+      }, children: formatClock(row.startMs) }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.clock, children: formatClock(row.startMs) }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: speakerClasses(row.speaker), children: row.speaker === "me" ? t("me") : row.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.text, children: row.parts.map((part, index) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_react3.Fragment, { children: [
+        index > 0 && " ",
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          "span",
+          {
+            className: [playable ? meeting_default.sentence : void 0, part.key === activeKey ? meeting_default.sentenceActive : void 0].filter((value) => value !== void 0).join(" ") || void 0,
+            "data-playing": part.key === activeKey,
+            onClick: playable ? () => {
+              if (window.getSelection()?.isCollapsed !== false) player.playFrom(meeting.meetingId, part.startMs);
+            } : void 0,
+            children: part.text
+          }
+        )
+      ] }, part.key)) })
     ] }, row.key)),
     children
   ] });
 }
 
 // ../packages/ui-meeting/src/client/AssistView.tsx
-var import_react6 = require("react");
+var import_react7 = require("react");
 
 // ../packages/ui-meeting/src/client/AssistModelSelect.tsx
-var import_react4 = require("react");
+var import_react5 = require("react");
 
 // ../packages/ui-meeting/src/client/AssistDropdown.tsx
-var import_react3 = require("react");
+var import_react4 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // ../packages/ui-meeting/src/client/assist.module.css
@@ -1897,13 +2286,13 @@ if (typeof document !== "undefined") {
   tag.textContent = css2;
   document.head.appendChild(tag);
 }
-var assist_default = { "aiBody": "lHdAja_aiBody", "view": "lHdAja_view", "choiceLabel": "lHdAja_choiceLabel", "choiceValue": "lHdAja_choiceValue", "chevron": "lHdAja_chevron", "timeline": "lHdAja_timeline", "ai": "lHdAja_ai", "empty": "lHdAja_empty", "choice": "lHdAja_choice", "textTest": "lHdAja_textTest", "human": "lHdAja_human", "toolbar": "lHdAja_toolbar", "controls": "lHdAja_controls" };
+var assist_default = { "empty": "lHdAja_empty", "controls": "lHdAja_controls", "textTest": "lHdAja_textTest", "toolbar": "lHdAja_toolbar", "view": "lHdAja_view", "choiceValue": "lHdAja_choiceValue", "aiBody": "lHdAja_aiBody", "choice": "lHdAja_choice", "ai": "lHdAja_ai", "timeline": "lHdAja_timeline", "choiceLabel": "lHdAja_choiceLabel", "human": "lHdAja_human", "chevron": "lHdAja_chevron" };
 
 // ../packages/ui-meeting/src/client/AssistDropdown.tsx
-var import_jsx_runtime3 = require("react/jsx-runtime");
+var import_jsx_runtime4 = require("react/jsx-runtime");
 function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = false }) {
-  const [open, setOpen] = (0, import_react3.useState)(false);
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+  const [open, setOpen] = (0, import_react4.useState)(false);
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
     import_dsh_client_ui_primitives2.Menu,
     {
       open,
@@ -1919,7 +2308,7 @@ function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = 
         setOpen(false);
         onSelect(id);
       },
-      anchor: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      anchor: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
         "button",
         {
           type: "button",
@@ -1931,9 +2320,9 @@ function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = 
             setOpen((value2) => !value2);
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: assist_default.choiceLabel, children: label }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: assist_default.choiceValue, children: value }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": "true", className: assist_default.chevron })
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: assist_default.choiceLabel, children: label }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: assist_default.choiceValue, children: value }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", className: assist_default.chevron })
           ]
         }
       )
@@ -1942,9 +2331,9 @@ function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = 
 }
 
 // ../packages/ui-meeting/src/client/AssistModelSelect.tsx
-var import_jsx_runtime4 = require("react/jsx-runtime");
+var import_jsx_runtime5 = require("react/jsx-runtime");
 function AssistModelSelect({ assistant, catalog, select, t }) {
-  const [busy, setBusy] = (0, import_react4.useState)(false);
+  const [busy, setBusy] = (0, import_react5.useState)(false);
   const choices = catalog?.groups.flatMap((group) => group.models.map((model) => ({
     key: JSON.stringify([group.id, model.id]),
     group,
@@ -1971,8 +2360,8 @@ function AssistModelSelect({ assistant, catalog, select, t }) {
       setBusy(false);
     });
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
       AssistDropdown,
       {
         label: t("assistModel"),
@@ -1990,7 +2379,7 @@ function AssistModelSelect({ assistant, catalog, select, t }) {
         }
       }
     ),
-    reasoning && selected && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+    reasoning && selected && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
       AssistDropdown,
       {
         label: t("assistReasoning"),
@@ -2014,12 +2403,12 @@ function AssistModelSelect({ assistant, catalog, select, t }) {
 }
 
 // ../packages/ui-meeting/src/client/AssistToolbar.tsx
-var import_jsx_runtime5 = require("react/jsx-runtime");
+var import_jsx_runtime6 = require("react/jsx-runtime");
 function AssistToolbar({ mode, setMode, connected, children, t }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("header", { className: assist_default.toolbar, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { role: "status", children: t(connected ? "assistRunning" : "assistUnavailable") }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: assist_default.controls, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { className: assist_default.toolbar, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { role: "status", children: t(connected ? "assistRunning" : "assistUnavailable") }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: assist_default.controls, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
         AssistDropdown,
         {
           label: t("assistMode"),
@@ -2037,28 +2426,28 @@ function AssistToolbar({ mode, setMode, connected, children, t }) {
 }
 
 // ../packages/ui-meeting/src/client/AssistBubble.tsx
-var import_react5 = require("react");
+var import_react6 = require("react");
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime6 = require("react/jsx-runtime");
+var import_jsx_runtime7 = require("react/jsx-runtime");
 function AssistHumanBubble({ item, t }) {
   const label = item.segment.speaker === "me" ? t("me") : item.segment.speaker.replace(/^S(\d+)$/, "Speaker $1") || t("assistUnknown");
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("article", { className: assist_default.human, "data-assist-side": "human", "data-assist-speaker": item.segment.speaker === "me" ? "me" : "other", "data-assist-id": item.id, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { children: label }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: assist_default.human, "data-assist-side": "human", "data-assist-speaker": item.segment.speaker === "me" ? "me" : "other", "data-assist-id": item.id, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { children: item.segment.text })
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: item.segment.text })
   ] });
 }
 function AssistAIBubble({ item, t }) {
-  const labels = (0, import_react5.useMemo)(() => ({ code: { copyLabel: t("assistCodeCopy"), copiedLabel: t("assistCodeCopied") }, footnotes: t("assistFootnotes") }), [t]);
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("article", { className: assist_default.ai, "data-assist-side": "ai", "data-assist-id": item.id, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { children: t("assistAI") }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
+  const labels = (0, import_react6.useMemo)(() => ({ code: { copyLabel: t("assistCodeCopy"), copiedLabel: t("assistCodeCopied") }, footnotes: t("assistFootnotes") }), [t]);
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: assist_default.ai, "data-assist-side": "ai", "data-assist-id": item.id, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: t("assistAI") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: assist_default.aiBody, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives3.MarkdownText, { text: item.text, streaming: item.status === "pending", variant: "compact", labels }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("small", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: assist_default.aiBody, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(import_dsh_client_ui_primitives3.MarkdownText, { text: item.text, streaming: item.status === "pending", variant: "compact", labels }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("small", { children: [
       t(item.kind === "observation" ? "assistObserve" : "assistInstant"),
       " \xB7 ",
       t(`assistStatus_${item.status}`)
@@ -2067,21 +2456,21 @@ function AssistAIBubble({ item, t }) {
 }
 
 // ../packages/ui-meeting/src/client/AssistTimeline.tsx
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_jsx_runtime8 = require("react/jsx-runtime");
 function AssistTimeline({ items, t }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: assist_default.timeline, "data-assist-timeline": true, children: items.map((item) => item.kind === "human" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(AssistHumanBubble, { item, t }, `human:${item.id}`) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(AssistAIBubble, { item, t }, `ai:${item.id}`)) });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: assist_default.timeline, "data-assist-timeline": true, children: items.map((item) => item.kind === "human" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistHumanBubble, { item, t }, `human:${item.id}`) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistAIBubble, { item, t }, `ai:${item.id}`)) });
 }
 
 // ../packages/ui-meeting/src/client/AssistView.tsx
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_jsx_runtime9 = require("react/jsx-runtime");
 function AssistView({ useTranscript, useAssistantRecords, useAssistant, live, t }) {
-  (0, import_react6.useEffect)(() => live?.mount(), [live]);
-  const [catalog, setCatalog] = (0, import_react6.useState)(null);
-  const [catalogError, setCatalogError] = (0, import_react6.useState)(null);
-  const [testText, setTestText] = (0, import_react6.useState)("");
-  const [testBusy, setTestBusy] = (0, import_react6.useState)(false);
-  const [testError, setTestError] = (0, import_react6.useState)(null);
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => live?.mount(), [live]);
+  const [catalog, setCatalog] = (0, import_react7.useState)(null);
+  const [catalogError, setCatalogError] = (0, import_react7.useState)(null);
+  const [testText, setTestText] = (0, import_react7.useState)("");
+  const [testBusy, setTestBusy] = (0, import_react7.useState)(false);
+  const [testError, setTestError] = (0, import_react7.useState)(null);
+  (0, import_react7.useEffect)(() => {
     if (!live) return;
     let active = true;
     void live.loadModels().then(
@@ -2103,45 +2492,45 @@ function AssistView({ useTranscript, useAssistantRecords, useAssistant, live, t 
   const records = useAssistantRecords((value) => value);
   const assistant = useAssistant((value) => value);
   const mode = assistant.mode;
-  const items = (0, import_react6.useMemo)(() => assistTimeline(snapshot, records), [snapshot, records]);
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("section", { className: assist_default.view, "data-assist-view": true, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistToolbar, { mode, connected: live !== void 0, setMode: (value) => {
+  const items = (0, import_react7.useMemo)(() => assistTimeline(snapshot, records), [snapshot, records]);
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: assist_default.view, "data-assist-view": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistToolbar, { mode, connected: live !== void 0, setMode: (value) => {
       void live?.setMode(value);
-    }, t, children: live && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistModelSelect, { assistant, catalog, select: live.selectModel, t }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { className: assist_default.empty, children: [
+    }, t, children: live && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistModelSelect, { assistant, catalog, select: live.selectModel, t }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { className: assist_default.empty, children: [
       t("assistContext", { count: assistant.contextSources ?? 0 }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("br", {}),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("br", {}),
       t("assistReplyStyle", { sentences: assistant.replyPreferences?.maxSentences ?? 4, words: assistant.replyPreferences?.maxWords ?? 65 })
     ] }),
-    live?.testQuestion && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("details", { className: assist_default.textTest, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("summary", { children: t("assistTextTest") }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("textarea", { "aria-label": t("assistTestQuestion"), value: testText, maxLength: 4e3, onChange: (event) => setTestText(event.target.value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("button", { type: "button", disabled: testBusy || !testText.trim(), onClick: () => {
+    live?.testQuestion && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("details", { className: assist_default.textTest, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("summary", { children: t("assistTextTest") }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("textarea", { "aria-label": t("assistTestQuestion"), value: testText, maxLength: 4e3, onChange: (event) => setTestText(event.target.value) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { type: "button", disabled: testBusy || !testText.trim(), onClick: () => {
         setTestBusy(true);
         setTestError(null);
         void live.testQuestion(testText).then(() => setTestText("")).catch((error51) => setTestError(String(error51))).finally(() => setTestBusy(false));
       }, children: t("assistTestSend") }),
-      testError && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", children: testError })
+      testError && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: testError })
     ] }),
-    catalogError && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", children: catalogError }),
-    assistant.error && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", children: assistant.error }),
-    items.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { className: assist_default.empty, children: t("assistEmpty") }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistTimeline, { items, t })
+    catalogError && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: catalogError }),
+    assistant.error && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: assistant.error }),
+    items.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: assist_default.empty, children: t("assistEmpty") }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistTimeline, { items, t })
   ] });
 }
 
 // ../packages/ui-meeting/src/client/MeetingIcon.tsx
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_jsx_runtime10 = require("react/jsx-runtime");
 function MeetingIcon({ size = 22, className }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": "true", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("rect", { x: "9", y: "3", width: "6", height: "11", rx: "3" }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M2.5 8v6M21.5 8v6", opacity: "0.5" })
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": "true", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("rect", { x: "9", y: "3", width: "6", height: "11", rx: "3" }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M2.5 8v6M21.5 8v6", opacity: "0.5" })
   ] });
 }
 
 // src/shell.module.css
-var css3 = '.meeting-shell {\n  z-index: 30;\n  pointer-events: auto;\n  background: var(--dsw-alias-bg-base, #fff);\n  color: var(--dsw-alias-label-primary, #222);\n  --meeting-border: var(--dsw-alias-border-l2, #e4e6eb);\n  font: 14px / 1.45 -apple-system, BlinkMacSystemFont, sans-serif;\n  display: flex;\n  position: absolute;\n  inset: 0;\n  overflow: hidden;\n}\n\n.meeting-shell * {\n  box-sizing: border-box;\n}\n\n.meeting-shell button {\n  cursor: pointer;\n}\n\n.meeting-shell button:disabled {\n  cursor: default;\n  opacity: .45;\n}\n\n.meeting-shell button:focus-visible, .meeting-shell input:focus-visible, .meeting-shell textarea:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: 2px;\n}\n\n.meeting-nav {\n  background: var(--dsw-specific-sidebar-fill, #f5f6f8);\n  border-right: 1px solid var(--meeting-border);\n  flex-direction: column;\n  flex: none;\n  gap: 12px;\n  width: 224px;\n  padding: 20px 12px 12px;\n  display: flex;\n}\n\n.meeting-brand {\n  align-items: center;\n  gap: 8px;\n  min-height: 28px;\n  padding: 0 8px;\n  font-size: 15px;\n  font-weight: 600;\n  display: flex;\n}\n\n.meeting-brand svg {\n  flex: none;\n  width: 18px;\n  height: 18px;\n}\n\n.meeting-nav h2, .meeting-controls h2 {\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin: 6px 0;\n  font-size: 12px;\n  font-weight: 600;\n}\n\n.meeting-nav h2 {\n  padding: 6px 8px 0;\n}\n\n.meeting-primary {\n  background: var(--dsw-alias-button-primary-fill, #17191d);\n  min-height: 36px;\n  color: var(--dsw-alias-label-primary-foreground, #fff);\n  font: inherit;\n  border: 0;\n  border-radius: 8px;\n}\n\n.meeting-nav input {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-width: 0;\n  height: 34px;\n  color: inherit;\n  font: inherit;\n  border-radius: 8px;\n  padding: 7px 10px;\n  font-size: 13px;\n}\n\n.meeting-list {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n}\n\n.meeting-list button {\n  text-align: left;\n  width: 100%;\n  min-height: 36px;\n  color: inherit;\n  font: inherit;\n  overflow-wrap: anywhere;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  margin: 3px 0;\n  padding: 8px 10px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-list button:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-list button[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n  font-weight: 500;\n}\n\n.meeting-return {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px;\n  font-size: 12px;\n}\n\n.meeting-return:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-main {\n  flex-direction: column;\n  flex: 1;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-main > header {\n  align-items: center;\n  min-height: 60px;\n  padding: 16px 24px;\n  font-size: 15px;\n  display: flex;\n}\n\n.meeting-main > header strong {\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-weight: 600;\n  overflow: hidden;\n}\n\n.meeting-main > nav {\n  border-bottom: 1px solid var(--meeting-border);\n  gap: 20px;\n  padding: 0 24px;\n  display: flex;\n}\n\n.meeting-main > nav button {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-bottom: 2px solid #0000;\n  padding: 10px 2px;\n  font-size: 13px;\n}\n\n.meeting-main > nav button[aria-selected="true"] {\n  border-bottom-color: var(--dsw-alias-link, #4176e6);\n  color: var(--dsw-alias-link, #4176e6);\n  font-weight: 500;\n}\n\n.meeting-content {\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-owned-view {\n  flex-direction: column;\n  flex: 1 0 auto;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-chat-empty {\n  color: var(--dsw-alias-label-tertiary, #9297a1);\n  text-align: center;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  font-size: 13px;\n  display: flex;\n}\n\n.meeting-controls {\n  border-left: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  flex: none;\n  width: 308px;\n  min-height: 0;\n  padding: 20px 16px 16px;\n  overflow: auto;\n}\n\n.meeting-controls > h2 {\n  color: var(--dsw-alias-label-primary, #222);\n  margin: 4px 0 14px;\n  font-size: 13px;\n}\n\n.meeting-controls [data-meeting-tab] {\n  gap: 10px;\n  height: auto;\n  padding: 0;\n  overflow: visible;\n}\n\n.meeting-controls [data-meeting-tab] > p {\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-controls [data-meeting-tab] fieldset {\n  gap: 7px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] fieldset select {\n  min-height: 30px;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] details {\n  gap: 6px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] details p {\n  margin: 4px 0;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] summary {\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] > div:has( > button) {\n  width: 100%;\n}\n\n.meeting-controls [data-meeting-tab] > div > button {\n  width: 100%;\n}\n\n.meeting-note {\n  border-top: 1px solid var(--meeting-border);\n  margin-top: 14px;\n  padding-top: 10px;\n}\n\n.meeting-note h2 {\n  margin: 0 0 8px;\n}\n\n.meeting-note textarea {\n  resize: vertical;\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-height: 112px;\n  color: inherit;\n  border: 1px solid var(--meeting-border);\n  font: inherit;\n  border-radius: 8px;\n  padding: 9px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-note > div {\n  gap: 8px;\n  margin-top: 8px;\n  display: flex;\n}\n\n.meeting-note button {\n  border: 1px solid var(--meeting-border);\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 5px 8px;\n  font-size: 12px;\n}\n\n.meeting-empty {\n  color: var(--dsw-alias-label-secondary, #646972);\n  flex: 1;\n  padding: 60px 30px;\n}\n\n@media (width <= 1050px) {\n  .meeting-nav {\n    width: 196px;\n  }\n\n  .meeting-controls {\n    width: 284px;\n    padding: 16px 12px;\n  }\n\n  .meeting-main > header {\n    padding-left: 18px;\n  }\n\n  .meeting-main > nav {\n    gap: 16px;\n    padding: 0 18px;\n  }\n}\n\n.meeting-list-toggle, .meeting-nav-close, .meeting-controls-toggle, .meeting-controls-close {\n  display: none;\n}\n\n@media (width <= 900px) {\n  .meeting-list-toggle, .meeting-nav-close, .meeting-controls-toggle, .meeting-controls-close {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 36px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 6px 10px;\n    display: block;\n  }\n\n  .meeting-list-toggle {\n    z-index: 41;\n    position: absolute;\n    top: 12px;\n    left: 10px;\n  }\n\n  .meeting-nav {\n    z-index: 42;\n    width: 244px;\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    left: 0;\n    box-shadow: 6px 0 24px #0002;\n  }\n\n  .meeting-shell[data-nav-open="true"] .meeting-nav {\n    display: flex;\n  }\n\n  .meeting-brand {\n    padding: 0;\n  }\n\n  .meeting-nav-close {\n    margin-left: auto;\n  }\n\n  .meeting-main > header {\n    gap: 8px;\n    padding: 10px 12px 10px 58px;\n  }\n\n  .meeting-main > header strong {\n    flex: 1;\n  }\n\n  .meeting-main > nav {\n    gap: 22px;\n    padding: 0 14px;\n  }\n\n  .meeting-controls {\n    z-index: 43;\n    width: min(340px, 90vw);\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    box-shadow: -6px 0 24px #0002;\n  }\n\n  .meeting-controls[data-open="true"] {\n    display: block;\n  }\n\n  .meeting-controls-close {\n    margin-left: auto;\n  }\n}\n';
+var css3 = '.meeting-shell {\n  z-index: 30;\n  pointer-events: auto;\n  background: var(--dsw-alias-bg-base, #fff);\n  color: var(--dsw-alias-label-primary, #222);\n  --meeting-border: var(--dsw-alias-border-l2, #e4e6eb);\n  font: 14px / 1.45 -apple-system, BlinkMacSystemFont, sans-serif;\n  display: flex;\n  position: absolute;\n  inset: 0;\n  overflow: hidden;\n}\n\n.meeting-shell * {\n  box-sizing: border-box;\n}\n\n.meeting-shell button {\n  cursor: pointer;\n}\n\n.meeting-shell button:disabled {\n  cursor: default;\n  opacity: .45;\n}\n\n.meeting-shell button:focus-visible, .meeting-shell input:focus-visible, .meeting-shell textarea:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: 2px;\n}\n\n.meeting-nav {\n  width: var(--meeting-panel-width, 224px);\n  background: var(--dsw-specific-sidebar-fill, #f5f6f8);\n  border-right: 1px solid var(--meeting-border);\n  flex-direction: column;\n  flex: none;\n  gap: 12px;\n  padding: 20px 12px 12px;\n  display: flex;\n}\n\n.meeting-brand {\n  align-items: center;\n  gap: 8px;\n  min-height: 28px;\n  padding: 0 8px;\n  font-size: 15px;\n  font-weight: 600;\n  display: flex;\n}\n\n.meeting-brand svg {\n  flex: none;\n  width: 18px;\n  height: 18px;\n}\n\n.meeting-nav h2, .meeting-controls h2 {\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin: 6px 0;\n  font-size: 12px;\n  font-weight: 600;\n}\n\n.meeting-nav h2 {\n  padding: 6px 8px 0;\n}\n\n.meeting-primary {\n  background: var(--dsw-alias-button-primary-fill, #17191d);\n  min-height: 36px;\n  color: var(--dsw-alias-label-primary-foreground, #fff);\n  font: inherit;\n  border: 0;\n  border-radius: 8px;\n}\n\n.meeting-nav input {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-width: 0;\n  height: 34px;\n  color: inherit;\n  font: inherit;\n  border-radius: 8px;\n  padding: 7px 10px;\n  font-size: 13px;\n}\n\n.meeting-list {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n}\n\n.meeting-list button {\n  text-align: left;\n  width: 100%;\n  min-height: 36px;\n  color: inherit;\n  font: inherit;\n  overflow-wrap: anywhere;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  margin: 3px 0;\n  padding: 8px 10px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-list button:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-list button[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n  font-weight: 500;\n}\n\n.meeting-row {\n  border-radius: 8px;\n  flex-wrap: wrap;\n  align-items: center;\n  margin: 3px 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-row:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-row[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n}\n\n.meeting-list .meeting-row-open {\n  flex: 1;\n  width: auto;\n  min-width: 0;\n  margin: 0;\n  background: none !important;\n}\n\n.meeting-list .meeting-row-remove {\n  text-align: center;\n  width: 28px;\n  min-height: 28px;\n  color: var(--dsw-alias-label-secondary, #646972);\n  opacity: 0;\n  flex: none;\n  margin: 0 4px 0 0;\n  padding: 0;\n  font-size: 16px;\n  line-height: 1;\n  display: block;\n}\n\n.meeting-row:hover .meeting-row-remove, .meeting-row-remove:focus-visible, .meeting-row[data-selected="true"] .meeting-row-remove {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .meeting-list .meeting-row-remove {\n    opacity: 1;\n    width: 36px;\n    min-height: 36px;\n  }\n}\n\n.meeting-row-confirm {\n  flex-basis: 100%;\n  padding: 4px 10px 10px;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-row-confirm p {\n  overflow-wrap: anywhere;\n  margin: 0 0 8px;\n}\n\n.meeting-row-confirm p[role="alert"] {\n  color: var(--dsw-alias-label-danger, #c0392b);\n}\n\n.meeting-row-confirm > div {\n  justify-content: flex-end;\n  gap: 6px;\n  display: flex;\n}\n\n.meeting-list .meeting-row-confirm button {\n  text-align: center;\n  border: 1px solid var(--meeting-border);\n  width: auto;\n  min-height: 30px;\n  margin: 0;\n  padding: 4px 10px;\n  font-size: 12px;\n  display: inline-block;\n}\n\n.meeting-list .meeting-row-confirm .meeting-row-confirm-delete {\n  background: var(--dsw-alias-label-danger, #c0392b);\n  color: #fff;\n  border-color: #0000;\n}\n\n.meeting-return {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px;\n  font-size: 12px;\n}\n\n.meeting-return:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-main {\n  flex-direction: column;\n  flex: 1;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-main > header {\n  align-items: center;\n  min-height: 60px;\n  padding: 16px 24px;\n  font-size: 15px;\n  display: flex;\n}\n\n.meeting-main > header strong {\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-weight: 600;\n  overflow: hidden;\n}\n\n.meeting-main > nav {\n  border-bottom: 1px solid var(--meeting-border);\n  gap: 20px;\n  padding: 0 24px;\n  display: flex;\n}\n\n.meeting-main > nav button {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-bottom: 2px solid #0000;\n  padding: 10px 2px;\n  font-size: 13px;\n}\n\n.meeting-main > nav button[aria-selected="true"] {\n  border-bottom-color: var(--dsw-alias-link, #4176e6);\n  color: var(--dsw-alias-link, #4176e6);\n  font-weight: 500;\n}\n\n.meeting-content {\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-owned-view {\n  flex-direction: column;\n  flex: 1 0 auto;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-chat-empty {\n  color: var(--dsw-alias-label-tertiary, #9297a1);\n  text-align: center;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  font-size: 13px;\n  display: flex;\n}\n\n.meeting-controls {\n  width: var(--meeting-panel-width, 308px);\n  border-left: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  flex: none;\n  min-height: 0;\n  padding: 20px 16px 16px;\n  overflow: auto;\n}\n\n.meeting-controls > h2 {\n  color: var(--dsw-alias-label-primary, #222);\n  margin: 4px 0 14px;\n  font-size: 13px;\n}\n\n.meeting-controls [data-meeting-tab] {\n  gap: 10px;\n  height: auto;\n  padding: 0;\n  overflow: visible;\n}\n\n.meeting-controls [data-meeting-tab] > p {\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-controls [data-meeting-tab] fieldset {\n  gap: 7px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] fieldset select {\n  min-height: 30px;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] details {\n  gap: 6px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] details p {\n  margin: 4px 0;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] summary {\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] > div:has( > button) {\n  width: 100%;\n}\n\n.meeting-controls [data-meeting-tab] > div > button {\n  width: 100%;\n}\n\n.meeting-note {\n  border-top: 1px solid var(--meeting-border);\n  margin-top: 14px;\n  padding-top: 10px;\n}\n\n.meeting-note h2 {\n  margin: 0 0 8px;\n}\n\n.meeting-note textarea {\n  resize: vertical;\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-height: 112px;\n  color: inherit;\n  border: 1px solid var(--meeting-border);\n  font: inherit;\n  border-radius: 8px;\n  padding: 9px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-note > div {\n  gap: 8px;\n  margin-top: 8px;\n  display: flex;\n}\n\n.meeting-note button {\n  border: 1px solid var(--meeting-border);\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 5px 8px;\n  font-size: 12px;\n}\n\n.meeting-empty {\n  color: var(--dsw-alias-label-secondary, #646972);\n  flex: 1;\n  padding: 60px 30px;\n}\n\n@media (width <= 1050px) {\n  .meeting-nav {\n    width: var(--meeting-panel-width, 196px);\n  }\n\n  .meeting-controls {\n    width: var(--meeting-panel-width, 284px);\n    padding: 16px 12px;\n  }\n\n  .meeting-main > header {\n    padding-left: 18px;\n  }\n\n  .meeting-main > nav {\n    gap: 16px;\n    padding: 0 18px;\n  }\n}\n\n.meeting-list-toggle, .meeting-controls-toggle {\n  display: none;\n}\n\n.meeting-nav-close, .meeting-controls-close {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 6px;\n  padding: 2px 6px;\n  font-size: 12px;\n  font-weight: 400;\n}\n\n.meeting-nav-close:hover, .meeting-controls-close:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-nav-close {\n  margin-left: auto;\n}\n\n.meeting-controls {\n  position: relative;\n}\n\n.meeting-controls-close {\n  position: absolute;\n  top: 20px;\n  right: 12px;\n}\n\n.meeting-resizer {\n  z-index: 5;\n  cursor: col-resize;\n  touch-action: none;\n  flex: none;\n  width: 7px;\n  margin: 0 -4px 0 -3px;\n  position: relative;\n}\n\n.meeting-resizer:after {\n  content: "";\n  background: none;\n  width: 1px;\n  transition: background .12s;\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 3px;\n}\n\n.meeting-resizer:hover:after, .meeting-resizer:focus-visible:after, .meeting-resizer[data-dragging="true"]:after {\n  background: var(--dsw-alias-link, #4176e6);\n  width: 3px;\n  left: 2px;\n}\n\n.meeting-resizer:focus-visible {\n  outline: none;\n}\n\n@media (width >= 901px) {\n  .meeting-shell[data-nav-collapsed="true"] .meeting-nav, .meeting-shell[data-nav-collapsed="true"] .meeting-nav + .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-list-toggle {\n    z-index: 41;\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 4px 10px;\n    display: block;\n    position: absolute;\n    top: 14px;\n    left: 12px;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-main > header {\n    padding-left: 62px;\n  }\n\n  .meeting-controls[data-collapsed="true"], .meeting-resizer:has( + .meeting-controls[data-collapsed="true"]) {\n    display: none;\n  }\n\n  .meeting-main:has( ~ .meeting-controls[data-collapsed="true"]) .meeting-controls-toggle {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    margin-left: auto;\n    padding: 4px 10px;\n    font-size: 13px;\n    display: block;\n  }\n}\n\n@media (width <= 900px) {\n  .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-controls {\n    position: absolute;\n  }\n\n  .meeting-controls-close {\n    position: static;\n  }\n\n  .meeting-list-toggle, .meeting-nav-close, .meeting-controls-toggle, .meeting-controls-close {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 36px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 6px 10px;\n    display: block;\n  }\n\n  .meeting-list-toggle {\n    z-index: 41;\n    position: absolute;\n    top: 12px;\n    left: 10px;\n  }\n\n  .meeting-nav {\n    z-index: 42;\n    width: 244px;\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    left: 0;\n    box-shadow: 6px 0 24px #0002;\n  }\n\n  .meeting-shell[data-nav-open="true"] .meeting-nav {\n    display: flex;\n  }\n\n  .meeting-brand {\n    padding: 0;\n  }\n\n  .meeting-nav-close {\n    margin-left: auto;\n  }\n\n  .meeting-main > header {\n    gap: 8px;\n    padding: 10px 12px 10px 58px;\n  }\n\n  .meeting-main > header strong {\n    flex: 1;\n  }\n\n  .meeting-main > nav {\n    gap: 22px;\n    padding: 0 14px;\n  }\n\n  .meeting-controls {\n    z-index: 43;\n    width: min(340px, 90vw);\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    box-shadow: -6px 0 24px #0002;\n  }\n\n  .meeting-controls[data-open="true"] {\n    display: block;\n  }\n\n  .meeting-controls-close {\n    margin-left: auto;\n  }\n}\n';
 if (typeof document !== "undefined") {
   const tag = document.createElement("style");
   tag.dataset.plugin = "dsh-meeting-mode";
@@ -17320,7 +17709,7 @@ function withTextTest(face) {
   const enroll = items.find((item) => item.method === "enrollVoice");
   if (!environment || !enroll) throw new Error("Meeting environment or voice enrollment invocation is unavailable");
   const termSchema = external_exports.object({ term: external_exports.string(), heardAs: external_exports.array(external_exports.string()).readonly(), status: external_exports.enum(["candidate", "confirmed"]), source: external_exports.enum(["auto", "user"]), meetings: external_exports.number(), updatedAt: external_exports.string() });
-  const vocabularyMethod = (method, line, parameter, result) => ({
+  const addedMethod = (method, line, parameter, result) => ({
     ...parameter === void 0 ? environment : enroll,
     id: `dsh-meeting-mode#meeting/${method}`,
     method,
@@ -17328,12 +17717,14 @@ function withTextTest(face) {
     result: { mode: "strict", typeSymbol: `dsh-meeting-mode#meeting/${method}:result`, create: result },
     sourceLocation: { file: "packages/meeting-controller/src/index.ts", line, column: 3 }
   });
-  const vocabulary = [
-    vocabularyMethod("listVocabulary", 2, void 0, () => external_exports.array(termSchema).readonly()),
-    vocabularyMethod("saveVocabularyTerm", 3, () => external_exports.object({ term: external_exports.string().min(1).max(80), heardAs: external_exports.array(external_exports.string().max(80)).max(20).optional(), status: external_exports.enum(["candidate", "confirmed"]) }), () => external_exports.void()),
-    vocabularyMethod("deleteVocabularyTerm", 4, () => external_exports.string().min(1).max(80), () => external_exports.void())
+  const added = [
+    addedMethod("listVocabulary", 2, void 0, () => external_exports.array(termSchema).readonly()),
+    addedMethod("saveVocabularyTerm", 3, () => external_exports.object({ term: external_exports.string().min(1).max(80), heardAs: external_exports.array(external_exports.string().max(80)).max(20).optional(), status: external_exports.enum(["candidate", "confirmed"]) }), () => external_exports.void()),
+    addedMethod("deleteVocabularyTerm", 4, () => external_exports.string().min(1).max(80), () => external_exports.void()),
+    addedMethod("deleteMeeting", 5, () => external_exports.string().min(1).max(128), () => external_exports.void()),
+    addedMethod("deletedMeetings", 6, void 0, () => external_exports.array(external_exports.string()).readonly())
   ];
-  return { ...face, [key]: [...items.map(extended), test, refine2, ...vocabulary] };
+  return { ...face, [key]: [...items.map(extended), test, refine2, ...added] };
 }
 
 // src/remote-face.ts
@@ -17341,7 +17732,7 @@ var TYPERT_REMOTE2 = withTextTest(remote_default);
 var remote_face_default = TYPERT_REMOTE2;
 
 // src/client.tsx
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function rememberedRefineProvider2() {
   try {
     return globalThis.localStorage?.getItem("dsh-meeting:refine-provider") || void 0;
@@ -17353,27 +17744,107 @@ var name = "dsh-meeting-mode";
 var inject = ["slots", "layout", "locale", "sessions", "uiSession", "uiConversation", "uiWorkspace", "remote", "remote.credentials", "remote.session"];
 var PANEL = "meeting";
 var NS2 = "meeting-shell";
-var zh2 = { title: "\u4F1A\u8BAE\u6A21\u5F0F", newMeeting: "\u65B0\u5EFA\u4F1A\u8BAE", list: "\u4F1A\u8BAE\u5DE5\u4F5C\u533A", return: "\u8FD4\u56DE DSH", empty: "\u65B0\u5EFA\u4E00\u573A\u4F1A\u8BAE\uFF0C\u6216\u4ECE\u5DE6\u4FA7\u9009\u62E9\u5DF2\u6709\u4F1A\u8BAE\u3002", unnamed: "\u672A\u547D\u540D\u4F1A\u8BAE", chat: "\u5BF9\u8BDD", assist: "\u534F\u52A9", meeting: "\u4F1A\u8BAE", trajectory: "\u8F68\u8FF9", controls: "\u4F1A\u8BAE\u63A7\u5236", loading: "\u6B63\u5728\u6253\u5F00\u4F1A\u8BAE\u2026", retry: "\u91CD\u8BD5", search: "\u641C\u7D22\u4F1A\u8BAE", hide: "\u6536\u8D77", note: "\u7B14\u8BB0", save: "\u4FDD\u5B58\u7B14\u8BB0", refresh: "\u66F4\u65B0\u7B14\u8BB0", emptyChat: "\u5728\u8FD9\u91CC\u8BA8\u8BBA\u4F1A\u8BAE\uFF0C\u6216\u5207\u6362\u5230\u300C\u4F1A\u8BAE\u300D\u67E5\u770B\u8F6C\u5199\u3002", emptyTrajectory: "\u5F00\u59CB\u5BF9\u8BDD\u540E\uFF0C\u6A21\u578B\u7684\u6267\u884C\u6B65\u9AA4\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002" };
-var en2 = { title: "Meeting mode", newMeeting: "New meeting", list: "Meeting workspace", return: "Return to DSH", empty: "Create a meeting or choose one from the list.", unnamed: "Untitled meeting", chat: "Chat", assist: "Assist", meeting: "Meeting", trajectory: "Trajectory", controls: "Meeting controls", loading: "Opening meeting\u2026", retry: "Retry", search: "Search meetings", hide: "Close", note: "Notes", save: "Save notes", refresh: "Refresh notes", emptyChat: "Discuss the meeting here, or switch to Meeting to see the transcript.", emptyTrajectory: "Model steps will appear here after the conversation begins." };
+var zh2 = { title: "\u4F1A\u8BAE\u6A21\u5F0F", newMeeting: "\u65B0\u5EFA\u4F1A\u8BAE", list: "\u4F1A\u8BAE\u5DE5\u4F5C\u533A", return: "\u8FD4\u56DE DSH", empty: "\u65B0\u5EFA\u4E00\u573A\u4F1A\u8BAE\uFF0C\u6216\u4ECE\u5DE6\u4FA7\u9009\u62E9\u5DF2\u6709\u4F1A\u8BAE\u3002", unnamed: "\u672A\u547D\u540D\u4F1A\u8BAE", chat: "\u5BF9\u8BDD", assist: "\u534F\u52A9", meeting: "\u4F1A\u8BAE", trajectory: "\u8F68\u8FF9", controls: "\u4F1A\u8BAE\u63A7\u5236", loading: "\u6B63\u5728\u6253\u5F00\u4F1A\u8BAE\u2026", retry: "\u91CD\u8BD5", search: "\u641C\u7D22\u4F1A\u8BAE", hide: "\u6536\u8D77", resizeList: "\u8C03\u6574\u4F1A\u8BAE\u5217\u8868\u5BBD\u5EA6", resizeControls: "\u8C03\u6574\u4F1A\u8BAE\u63A7\u5236\u5BBD\u5EA6", remove: "\u5220\u9664\u4F1A\u8BAE", removeConfirm: "\u5220\u9664\u8FD9\u573A\u4F1A\u8BAE\uFF1F\u8F6C\u5199\u548C\u5F55\u97F3\u4F1A\u4E00\u8D77\u79FB\u9664\uFF0C30 \u5929\u540E\u5F7B\u5E95\u6E05\u9664\u3002", removeAction: "\u5220\u9664", cancel: "\u53D6\u6D88", note: "\u7B14\u8BB0", save: "\u4FDD\u5B58\u7B14\u8BB0", refresh: "\u66F4\u65B0\u7B14\u8BB0", emptyChat: "\u5728\u8FD9\u91CC\u8BA8\u8BBA\u4F1A\u8BAE\uFF0C\u6216\u5207\u6362\u5230\u300C\u4F1A\u8BAE\u300D\u67E5\u770B\u8F6C\u5199\u3002", emptyTrajectory: "\u5F00\u59CB\u5BF9\u8BDD\u540E\uFF0C\u6A21\u578B\u7684\u6267\u884C\u6B65\u9AA4\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002" };
+var en2 = { title: "Meeting mode", newMeeting: "New meeting", list: "Meeting workspace", return: "Return to DSH", empty: "Create a meeting or choose one from the list.", unnamed: "Untitled meeting", chat: "Chat", assist: "Assist", meeting: "Meeting", trajectory: "Trajectory", controls: "Meeting controls", loading: "Opening meeting\u2026", retry: "Retry", search: "Search meetings", hide: "Collapse", resizeList: "Resize the meeting list", resizeControls: "Resize the meeting controls", remove: "Delete meeting", removeConfirm: "Delete this meeting? Its transcript and recordings go with it and are erased after 30 days.", removeAction: "Delete", cancel: "Cancel", note: "Notes", save: "Save notes", refresh: "Refresh notes", emptyChat: "Discuss the meeting here, or switch to Meeting to see the transcript.", emptyTrajectory: "Model steps will appear here after the conversation begins." };
 function meetingLabel(title) {
   return title?.replace(/^会议 \d{4}\/(\d{1,2})\/(\d{1,2}) (\d{1,2}:\d{2}):\d{2}$/, "\u4F1A\u8BAE $1\u6708$2\u65E5 $3");
+}
+function isDeletable(session) {
+  return /(?:^|\/)\.dsh\/meetings\/[^/.][^/]*$/.test(session.cwd ?? "");
 }
 function isMeeting(session) {
   return (session.projectionValues?.meeting?.meetingCount ?? 0) > 0 || /(?:^|\/)\.dsh\/meetings(?:\/|$)/.test(session.cwd ?? "") || (session.title ?? "").startsWith("\u4F1A\u8BAE") || (session.title ?? "").startsWith("Meeting ");
 }
-function Shell({ usePanelInfo, useSessions, acquire, create, leave, renderSlot, SessionProvider, t }) {
+var narrowShell = () => globalThis.matchMedia?.("(max-width:900px)").matches === true;
+var launchedAsMeetingApp = () => globalThis.navigator?.standalone === true || globalThis.matchMedia?.("(display-mode: standalone)").matches === true;
+function usePanel(name2, limits) {
+  const [layout, setLayout] = (0, import_react8.useState)(() => readPanelLayout(name2, limits));
+  const save = (0, import_react8.useCallback)((next) => {
+    setLayout(next);
+    writePanelLayout(name2, next);
+  }, [name2]);
+  return { layout, limits, setLayout, save, style: layout.width === void 0 ? void 0 : { "--meeting-panel-width": `${layout.width}px` } };
+}
+function PanelResizer({ panel, edge, label }) {
+  const { layout, limits, setLayout, save } = panel;
+  const measure = (handle) => {
+    const self = edge === "start" ? handle.previousElementSibling : handle.nextElementSibling;
+    return { self, main: handle.parentElement.querySelector(".meeting-main") };
+  };
+  const widthAt = (handle, clientX) => {
+    const { self, main } = measure(handle);
+    const rect = self.getBoundingClientRect();
+    return clampPanelWidth(edge === "start" ? clientX - rect.left : rect.right - clientX, limits, rect.width, main.getBoundingClientRect().width);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+    "div",
+    {
+      className: "meeting-resizer",
+      role: "separator",
+      tabIndex: 0,
+      "aria-orientation": "vertical",
+      "aria-label": label,
+      "aria-valuemin": limits.min,
+      "aria-valuemax": limits.max,
+      "aria-valuenow": layout.width,
+      title: label,
+      onPointerDown: (event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.dataset.dragging = "true";
+      },
+      onPointerMove: (event) => {
+        if (event.currentTarget.dataset.dragging === "true") setLayout({ ...layout, width: widthAt(event.currentTarget, event.clientX) });
+      },
+      onPointerUp: (event) => {
+        delete event.currentTarget.dataset.dragging;
+        save(layout);
+      },
+      onPointerCancel: (event) => {
+        delete event.currentTarget.dataset.dragging;
+        save(layout);
+      },
+      onDoubleClick: () => save({ collapsed: layout.collapsed }),
+      onKeyDown: (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const { self, main } = measure(event.currentTarget);
+        const rect = self.getBoundingClientRect();
+        const grows = event.key === "ArrowRight" === (edge === "start");
+        save({ ...layout, width: clampPanelWidth(rect.width + (grows ? 16 : -16), limits, rect.width, main.getBoundingClientRect().width) });
+      }
+    }
+  );
+}
+function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, listRemoved, leave, renderSlot, SessionProvider, t }) {
   const panel = usePanelInfo((value) => value);
   const catalog = useSessions((value) => value);
-  const [selected, setSelected] = (0, import_react7.useState)(null);
-  const [navOpen, setNavOpen] = (0, import_react7.useState)(false);
-  const [ready, setReady] = (0, import_react7.useState)(null);
-  const [error51, setError] = (0, import_react7.useState)("");
-  const [pending, setPending] = (0, import_react7.useState)(false);
-  const [query, setQuery] = (0, import_react7.useState)("");
-  const [retry, setRetry] = (0, import_react7.useState)(0);
+  const [selected, setSelected] = (0, import_react8.useState)(null);
+  const [navOpen, setNavOpen] = (0, import_react8.useState)(false);
+  const navPanel = usePanel("nav", NAV_LIMITS);
+  const [ready, setReady] = (0, import_react8.useState)(null);
+  const [error51, setError] = (0, import_react8.useState)("");
+  const [pending, setPending] = (0, import_react8.useState)(false);
+  const [query, setQuery] = (0, import_react8.useState)("");
+  const [retry, setRetry] = (0, import_react8.useState)(0);
+  const [removed, setRemoved] = (0, import_react8.useState)(() => /* @__PURE__ */ new Set());
+  const [confirming, setConfirming] = (0, import_react8.useState)(null);
+  const [removeError, setRemoveError] = (0, import_react8.useState)("");
+  (0, import_react8.useEffect)(() => {
+    if (panel.activePanelId !== PANEL) return;
+    let live = true;
+    listRemoved().then((ids) => {
+      if (live) setRemoved(new Set(ids));
+    }, (error52) => {
+      if (live) setRemoveError(error52.message ?? String(error52));
+    });
+    return () => {
+      live = false;
+    };
+  }, [panel.activePanelId, listRemoved]);
   const active = panel.activePanelId === PANEL;
-  const shellRef = (0, import_react7.useRef)(null);
-  (0, import_react7.useEffect)(() => {
+  const shellRef = (0, import_react8.useRef)(null);
+  (0, import_react8.useEffect)(() => {
     if (!active || !shellRef.current) return;
     const overlay = shellRef.current.closest("[data-shell-overlay]");
     if (!overlay) return;
@@ -17386,9 +17857,9 @@ function Shell({ usePanelInfo, useSessions, acquire, create, leave, renderSlot, 
       node.inert = prior[index];
     });
   }, [active]);
-  const rows = catalog.ids.map((id) => catalog.byId[id]).filter((row) => row && isMeeting(row)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-  const current = selected ?? rows[0]?.id ?? null;
-  (0, import_react7.useEffect)(() => {
+  const rows = catalog.ids.map((id) => catalog.byId[id]).filter((row) => row && isMeeting(row) && !removed.has(row.id)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const current = selected !== null && !removed.has(selected) ? selected : rows[0]?.id ?? null;
+  (0, import_react8.useEffect)(() => {
     if (!active || !current) {
       setReady(null);
       return;
@@ -17420,55 +17891,97 @@ function Shell({ usePanelInfo, useSessions, acquire, create, leave, renderSlot, 
       setPending(false);
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { ref: shellRef, "data-meeting-shell": "on", "data-nav-open": navOpen, className: "meeting-shell", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-list-toggle", "aria-label": t("list"), "aria-expanded": navOpen, onClick: () => setNavOpen(!navOpen), children: "\u2630" }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("aside", { className: "meeting-nav", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { "data-window-drag": true, className: "meeting-brand", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(MeetingIcon, {}),
+  async function confirmRemove(id) {
+    setPending(true);
+    setRemoveError("");
+    try {
+      await removeMeeting(id);
+      setRemoved((prior) => new Set(prior).add(id));
+      setConfirming(null);
+    } catch (error52) {
+      setRemoveError(error52.message ?? String(error52));
+    } finally {
+      setPending(false);
+    }
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { ref: shellRef, "data-meeting-shell": "on", "data-nav-open": navOpen, "data-nav-collapsed": navPanel.layout.collapsed, className: "meeting-shell", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-list-toggle", "aria-label": t("list"), "aria-expanded": narrowShell() ? navOpen : !navPanel.layout.collapsed, onClick: () => {
+      if (narrowShell()) setNavOpen(!navOpen);
+      else navPanel.save({ ...navPanel.layout, collapsed: false });
+    }, children: "\u2630" }),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("aside", { className: "meeting-nav", style: navPanel.style, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { "data-window-drag": true, className: "meeting-brand", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(MeetingIcon, {}),
         t("title"),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-nav-close", onClick: () => setNavOpen(false), children: t("hide") })
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-nav-close", onClick: () => {
+          if (narrowShell()) setNavOpen(false);
+          else navPanel.save({ ...navPanel.layout, collapsed: true });
+        }, children: t("hide") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-primary", onClick: newMeeting, disabled: pending, children: t("newMeeting") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { children: t("list") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("input", { "aria-label": t("search"), placeholder: t("search"), value: query, onChange: (event) => setQuery(event.target.value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "meeting-list", children: rows.filter((row) => (row.title ?? "").toLowerCase().includes(query.toLowerCase())).map((row) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { "data-selected": current === row.id, onClick: () => {
-        setSelected(row.id);
-        setNavOpen(false);
-      }, children: meetingLabel(row.title) || t("unnamed") }, row.id)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-return", onClick: leave, children: t("return") })
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-primary", onClick: newMeeting, disabled: pending, children: t("newMeeting") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("list") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("input", { "aria-label": t("search"), placeholder: t("search"), value: query, onChange: (event) => setQuery(event.target.value) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-list", children: rows.filter((row) => (row.title ?? "").toLowerCase().includes(query.toLowerCase())).map((row) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-row", "data-selected": current === row.id, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-open", "data-selected": current === row.id, onClick: () => {
+          setSelected(row.id);
+          setNavOpen(false);
+        }, children: meetingLabel(row.title) || t("unnamed") }),
+        isDeletable(row) && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-remove", "aria-label": t("remove"), title: t("remove"), onClick: () => {
+          setRemoveError("");
+          setConfirming(row.id);
+        }, children: "\xD7" }),
+        confirming === row.id && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-row-confirm", role: "alertdialog", "aria-label": t("remove"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { children: t("removeConfirm") }),
+          removeError && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: removeError }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: pending, onClick: () => setConfirming(null), children: t("cancel") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-confirm-delete", disabled: pending, onClick: () => confirmRemove(row.id), children: t("removeAction") })
+          ] })
+        ] })
+      ] }, row.id)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-return", onClick: leave, children: t("return") })
     ] }),
-    ready ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(SessionProvider, { session: ready, children: renderSlot("meeting.shell.body", {}) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("section", { className: "meeting-empty", children: error51 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "alert", children: error51 }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { onClick: () => setRetry((value) => value + 1), children: t("retry") })
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(PanelResizer, { panel: navPanel, edge: "start", label: t("resizeList") }),
+    ready ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(SessionProvider, { session: ready, children: renderSlot("meeting.shell.body", {}) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("section", { className: "meeting-empty", children: error51 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: error51 }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { onClick: () => setRetry((value) => value + 1), children: t("retry") })
     ] }) : current ? t("loading") : t("empty") })
   ] });
 }
 function Body({ sessionId, useSessions, useTranscript, useMeetingState, useAssistant, useAssistantRecords, live, meetingCopy, renderSlot, renderFactorySlot, t }) {
-  const [tab, setTab] = (0, import_react7.useState)("meeting");
-  const [controlsOpen, setControlsOpen] = (0, import_react7.useState)(false);
+  const [tab, setTab] = (0, import_react8.useState)("meeting");
+  const [controlsOpen, setControlsOpen] = (0, import_react8.useState)(false);
+  const controlsPanel = usePanel("controls", CONTROLS_LIMITS);
   const title = useSessions((value) => value.byId[sessionId]?.title);
   const blank = useSessions((value) => value.byId[sessionId]?.blank ?? true);
-  const Views = (0, import_react7.useMemo)(() => function SelectedView({ renderSlot: renderSlot2 }) {
-    if (tab === "meeting") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(MeetingView2, { useTranscript, useMeetingState, onRefine: live.refine, t: meetingCopy }) });
-    if (tab === "assist") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(AssistView, { useTranscript, useAssistant, useAssistantRecords, live, t: meetingCopy }) });
-    if (tab === "chat" || blank) return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "meeting-owned-view", children: [
+  const Views = (0, import_react8.useMemo)(() => function SelectedView({ renderSlot: renderSlot2 }) {
+    if (tab === "meeting") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(MeetingView2, { useTranscript, useMeetingState, onRefine: live.refine, recordings: live.recordings, t: meetingCopy }) });
+    if (tab === "assist") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(AssistView, { useTranscript, useAssistant, useAssistantRecords, live, t: meetingCopy }) });
+    if (tab === "chat" || blank) return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-owned-view", children: [
       renderSlot2("conversation.session", { view: tab }),
-      blank && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "meeting-chat-empty", children: t(tab === "chat" ? "emptyChat" : "emptyTrajectory") })
+      blank && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-chat-empty", children: t(tab === "chat" ? "emptyChat" : "emptyTrajectory") })
     ] });
     return renderSlot2("conversation.session", { view: tab });
   }, [tab, useTranscript, useMeetingState, useAssistant, useAssistantRecords, live, meetingCopy, blank, t]);
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "meeting-main", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { "data-window-drag": true, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: meetingLabel(title) || t("unnamed") }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-controls-toggle", "aria-expanded": controlsOpen, onClick: () => setControlsOpen(!controlsOpen), children: t("controls") })
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "meeting-main", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("header", { "data-window-drag": true, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("strong", { children: meetingLabel(title) || t("unnamed") }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-controls-toggle", "aria-expanded": narrowShell() ? controlsOpen : !controlsPanel.layout.collapsed, onClick: () => {
+          if (narrowShell()) setControlsOpen(!controlsOpen);
+          else controlsPanel.save({ ...controlsPanel.layout, collapsed: false });
+        }, children: t("controls") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("nav", { role: "tablist", "aria-label": t("title"), children: ["chat", "assist", "meeting", "trajectory"].map((id) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { role: "tab", "aria-selected": tab === id, onClick: () => setTab(id), children: t(id) }, id)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "meeting-content", children: renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: { views: Views } }) })
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { role: "tablist", "aria-label": t("title"), children: ["chat", "assist", "meeting", "trajectory"].map((id) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { role: "tab", "aria-selected": tab === id, onClick: () => setTab(id), children: t(id) }, id)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-content", children: renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: { views: Views } }) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("aside", { className: "meeting-controls", "data-open": controlsOpen, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { className: "meeting-controls-close", onClick: () => setControlsOpen(false), children: t("hide") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { children: t("controls") }),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(PanelResizer, { panel: controlsPanel, edge: "end", label: t("resizeControls") }),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("aside", { className: "meeting-controls", "data-open": controlsOpen, "data-collapsed": controlsPanel.layout.collapsed, style: controlsPanel.style, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-controls-close", onClick: () => {
+        if (narrowShell()) setControlsOpen(false);
+        else controlsPanel.save({ ...controlsPanel.layout, collapsed: true });
+      }, children: t("hide") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("controls") }),
       renderSlot("meeting.shell.controls", {}),
       renderSlot("meeting.shell.note", {})
     ] })
@@ -17476,10 +17989,10 @@ function Body({ sessionId, useSessions, useTranscript, useMeetingState, useAssis
 }
 function Note({ useAssistant, mount, save, refresh, t }) {
   const snapshot = useAssistant((value) => value);
-  const [draft, setDraft] = (0, import_react7.useState)(null);
-  const [error51, setError] = (0, import_react7.useState)("");
-  const [busy, setBusy] = (0, import_react7.useState)(false);
-  (0, import_react7.useEffect)(() => mount(), [mount]);
+  const [draft, setDraft] = (0, import_react8.useState)(null);
+  const [error51, setError] = (0, import_react8.useState)("");
+  const [busy, setBusy] = (0, import_react8.useState)(false);
+  (0, import_react8.useEffect)(() => mount(), [mount]);
   async function update(operation) {
     setBusy(true);
     setError("");
@@ -17492,14 +18005,14 @@ function Note({ useAssistant, mount, save, refresh, t }) {
       setBusy(false);
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("section", { className: "meeting-note", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("h2", { children: t("note") }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("textarea", { "aria-label": t("note"), value: draft ?? snapshot.note.text, onChange: (event) => setDraft(event.target.value) }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { disabled: busy || draft === null, onClick: () => update(() => save(draft)), children: t("save") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { disabled: busy, onClick: () => update(refresh), children: t("refresh") })
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "meeting-note", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("note") }),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("textarea", { "aria-label": t("note"), value: draft ?? snapshot.note.text, onChange: (event) => setDraft(event.target.value) }),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: busy || draft === null, onClick: () => update(() => save(draft)), children: t("save") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: busy, onClick: () => update(refresh), children: t("refresh") })
     ] }),
-    error51 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { role: "alert", children: error51 })
+    error51 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: error51 })
   ] });
 }
 async function apply3(ctx) {
@@ -17512,6 +18025,11 @@ async function apply3(ctx) {
         ctx3.effect(() => ctx3.locale.register(NS2, { zh: zh2, en: en2 }), "meeting: shell locale");
         const t = ctx3.locale.bind(NS2);
         const acquire = (id) => ctx3.sessions.retain(id, { source: "controllerOperation" });
+        const removeMeeting = async (id) => {
+          await ctx3.uiWorkspace.archiveSession(id);
+          await ctx3.meetings.deleteMeeting(id);
+        };
+        const listRemoved = () => ctx3.meetings.deletedMeetings();
         const create = async () => {
           const cwd = await ctx3.meetings.createMeetingDirectory();
           const id = await ctx3.sessions.create({ cwd });
@@ -17525,7 +18043,7 @@ async function apply3(ctx) {
         };
         ctx3.effect(() => ctx3.slots.inject("sidebar.panellist", () => ctx3.slots.register({ name: "sidebar.panellist", id: PANEL, order: -1, label: () => t("title") }, MeetingIcon)), "meeting: launcher");
         ctx3.effect(() => ctx3.slots.inject("main", () => ctx3.slots.register({ name: "main", key: PANEL }, () => null)), "meeting: navigation");
-        ctx3.effect(() => ctx3.slots.inject("shell.overlay", () => ctx3.slots.register({ name: "shell.overlay", id: "meeting-shell", locale: NS2, children: { "meeting.shell.body": { kind: "single", scope: "session" } }, inject: () => ({ acquire, create, leave: () => ctx3.layout.selectPanel(null) }) }, Shell)), "meeting: shell");
+        ctx3.effect(() => ctx3.slots.inject("shell.overlay", () => ctx3.slots.register({ name: "shell.overlay", id: "meeting-shell", locale: NS2, children: { "meeting.shell.body": { kind: "single", scope: "session" } }, inject: () => ({ acquire, create, removeMeeting, listRemoved, leave: () => ctx3.layout.selectPanel(null) }) }, Shell)), "meeting: shell");
         ctx3.effect(() => ctx3.slots.inject("meeting.shell.body", () => ctx3.slots.register({ name: "meeting.shell.body", locale: NS2, children: { "meeting.shell.controls": { kind: "single", scope: "session" }, "meeting.shell.note": { kind: "single", scope: "session" } }, inject: (id) => {
           const binding = ctx3.sessions.binding(id);
           const target = ctx3.uiConversation.binding(binding).target("meeting");
@@ -17541,7 +18059,7 @@ async function apply3(ctx) {
             }
             return records;
           } };
-          return { hooks: { transcript, meetingState: ctx3.meetings.view(id).state, assistant: assistant.state, assistantRecords }, meetingCopy: ctx3.locale.bind("meeting"), live: { refine: (meetingId) => {
+          return { hooks: { transcript, meetingState: ctx3.meetings.view(id).state, assistant: assistant.state, assistantRecords }, meetingCopy: ctx3.locale.bind("meeting"), live: { recordings: { list: () => ctx3.meetings.view(id).recordings(), url: (meetingId) => `${ctx3.meetings.view(id).recordingUrl(meetingId)}&disposition=inline` }, refine: (meetingId) => {
             void ctx3.meetings.view(id).refine(meetingId, rememberedRefineProvider2());
           }, mount: () => assistant.mount(true), setMode: (mode) => assistant.setMode(mode), testQuestion: (text) => assistant.testQuestion(text), selectModel: (selection) => assistant.selectModel(selection), loadModels: async () => {
             const result = await ctx3.remote.session.modelCatalog();
@@ -17566,11 +18084,11 @@ async function apply3(ctx) {
           return { hooks: { assistant: view.state }, mount: () => view.mount(false), save: (text) => view.save(text), refresh: () => view.refresh() };
         } }, Note)), "meeting: notes");
         ctx3.effect(() => ctx3.slots.inject("main", () => {
-          ctx3.layout.selectPanel(PANEL);
+          if (launchedAsMeetingApp()) ctx3.layout.selectPanel(PANEL);
           return () => {
             if (ctx3.layout.panelInfo.getSnapshot().activePanelId === PANEL) ctx3.layout.selectPanel(null);
           };
-        }), "meeting: start in own shell");
+        }), "meeting: start the installed meeting app in its own shell");
       });
     });
   } catch (error51) {

@@ -67,3 +67,23 @@ export async function vendorHttpError(vendor: string, response: Response): Promi
   const body = (await response.text().catch(() => '')).replace(/\s+/gu, ' ').slice(0, 200)
   return new Error(`${vendor} responded ${String(response.status)}${body === '' ? '' : `: ${body}`}`)
 }
+
+/**
+ * Trim a vocabulary to what vendors accept: distinct non-empty phrases of at most six words and 50 characters, first `limit` kept.
+ * @param vocabulary - favoured words and phrases in priority order.
+ * @param limit - the vendor's term cap for this API.
+ * @returns the terms to send; empty when none qualify.
+ */
+export function distinctKeyterms(vocabulary: readonly string[] | undefined, limit: number): string[] {
+  const seen = new Set<string>()
+  const terms: string[] = []
+  for (const raw of vocabulary ?? []) {
+    const term = raw.trim().replace(/\s+/gu, ' ')
+    const key = term.toLowerCase()
+    if (term === '' || term.length > 50 || term.split(' ').length > 6 || seen.has(key)) continue
+    seen.add(key)
+    terms.push(term)
+    if (terms.length >= limit) break
+  }
+  return terms
+}

@@ -177,6 +177,27 @@ export async function extractWindow(
   return { fromMs: (from - origin) / BYTES_PER_MS, toMs: (to - origin) / BYTES_PER_MS }
 }
 
+/**
+ * Resolve an HTTP `Range` header against a file of known size. Only a single byte range is honoured, as media elements send.
+ * @param header - the request's `Range` value, if any.
+ * @param size - file size in bytes.
+ * @returns inclusive byte positions, `undefined` to serve the whole file, or `'unsatisfiable'` for a range outside the file.
+ */
+export function parseByteRange(header: string | null, size: number): { readonly start: number; readonly end: number } | 'unsatisfiable' | undefined {
+  const match = header === null ? null : /^bytes=(\d*)-(\d*)$/u.exec(header.trim())
+  if (match === null) return undefined
+  const [, first = '', last = ''] = match
+  if (first === '' && last === '') return undefined
+  if (first === '') {
+    const length = Number(last)
+    return length === 0 || size === 0 ? 'unsatisfiable' : { start: Math.max(0, size - length), end: size - 1 }
+  }
+  const start = Number(first)
+  if (start >= size) return 'unsatisfiable'
+  const end = last === '' ? size - 1 : Math.min(Number(last), size - 1)
+  return end < start ? 'unsatisfiable' : { start, end }
+}
+
 /** Captures one recording's channels while it runs and turns them into one WAV when it stops. */
 export class MeetingRecorder {
   private readonly parts = new Map<MeetingSource, WriteStream>()

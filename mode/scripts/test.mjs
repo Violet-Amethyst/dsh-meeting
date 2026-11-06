@@ -23,6 +23,12 @@ try{
  await build({...common,entryPoints:[join(root,'tests/refine-provider.test.ts')],outfile:refineProvider})
  const correction=join(scratch,'correction.test.mjs')
  await build({...common,entryPoints:[join(root,'tests/correction.test.ts')],outfile:correction})
- const result=spawnSync(process.execPath,['--test',join(root,'tests/persistence.test.mjs'),outfile,speakers,context,login,instant,refine,refineProvider,correction],{stdio:'inherit'})
+ const panels=join(scratch,'panels.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/panels.test.ts')],outfile:panels})
+ const playback=join(scratch,'playback.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/playback.test.ts')],outfile:playback})
+ const trash=join(scratch,'meeting-trash.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/meeting-trash.test.ts')],outfile:trash})
+ const result=spawnSync(process.execPath,['--test',join(root,'tests/persistence.test.mjs'),outfile,speakers,context,login,instant,refine,refineProvider,correction,trash,playback,panels],{stdio:'inherit'})
  process.exitCode=result.status ?? 1
 }finally{await rm(scratch,{recursive:true,force:true})}

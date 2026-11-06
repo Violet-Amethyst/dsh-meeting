@@ -73,6 +73,27 @@ export class ClientMeetings extends Service {
   }
 
   /**
+   * Delete a finished meeting.
+   * @param sessionId - the meeting Session.
+   * @returns after its files moved to the trash.
+   * @throws when the Host refuses, for example while the meeting records.
+   */
+  async deleteMeeting(sessionId: string): Promise<void> {
+    const result = await (this.remote as typeof this.remote & { deleteMeeting(sessionId: string): Promise<{ ok: true } | { ok: false; error: Error }> }).deleteMeeting(sessionId)
+    if (!result.ok) throw result.error
+  }
+
+  /**
+   * @returns the Session ids of every deleted meeting.
+   * @throws when the Host cannot read the trash.
+   */
+  async deletedMeetings(): Promise<string[]> {
+    const result = await (this.remote as typeof this.remote & { deletedMeetings(): Promise<{ ok: true; value: string[] } | { ok: false; error: Error }> }).deletedMeetings()
+    if (!result.ok) throw result.error
+    return result.value
+  }
+
+  /**
    * Resolve one shared assistant model for all Session viewers.
    * @param sessionId - owner of the shared background.
    * @returns its private assistant model.

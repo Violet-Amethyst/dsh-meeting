@@ -47,6 +47,8 @@ Mount the provider after the seam; it registers as `xai` and appears in the meet
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-asr-xai) is the exhaustive source for every accepted field and its JSDoc.
 
+The meeting vocabulary reaches xAI as repeated `keyterm` values on the stream URL and the file form, up to the vendor's 100 terms. xAI documents no way to change them mid-stream, so terms learned during a meeting apply from the next stream.
+
 ### Account balance
 
 Setting both `managementKeyEnv` and `teamId` gives the provider an optional `getBalance()` method (part of `AsrProvider` in [dsh-asr](../asr/README.md)) that fetches xAI's prepaid balance through the Management API's `GET /v1/billing/teams/{team_id}/prepaid/balance` — a separate credential from the streaming `apiKeyEnv`. Leaving either field unset makes `getBalance()` resolve `null` rather than reject, so a consumer can call it unconditionally to learn whether the capability is configured. Setting exactly one of the two fields fails plugin load with an explicit error.

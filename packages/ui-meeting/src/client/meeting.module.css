@@ -22,6 +22,27 @@
 .emptyView { display: flex; align-items: center; justify-content: center; min-height: 40vh; padding: 24px; color: var(--dsw-alias-label-secondary); text-align: center; }
 .meeting { display: flex; flex-direction: column; gap: 4px; }
 .meetingHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); font-size: 12px; }
+.player { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 0; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-base, #fff); }
+.playerButton { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; color: var(--dsw-alias-label-primary); background: transparent; cursor: pointer; }
+.playerButton:hover { background: var(--dsw-alias-bg-module-platform); }
+.playerButton:disabled { opacity: 0.4; cursor: default; }
+.playerPrimary { color: var(--dsw-alias-bg-base, #fff); background: var(--dsw-alias-label-primary); border-radius: 50%; }
+.playerPrimary:hover { color: var(--dsw-alias-bg-base, #fff); background: var(--dsw-alias-label-primary); }
+.playerSeek { flex: 1 1 160px; min-width: 120px; margin: 0; accent-color: var(--dsw-alias-label-primary); }
+.playerTime { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.playerSelect { max-width: 12em; padding: 4px 6px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: 12px; }
+.playerRecording { flex: none; max-width: 100%; padding: 6px 8px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: 12px; font-weight: 500; }
+.playMeeting { padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px; color: var(--dsw-alias-label-primary); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.playMeeting:hover { background: var(--dsw-alias-bg-module-platform); }
+.meeting { scroll-margin-top: 72px; }
+.playerToggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; cursor: pointer; }
+.playerError { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--dsw-alias-state-error-primary, #c0392b); overflow-wrap: anywhere; }
+.clockButton { justify-self: start; height: fit-content; padding: 0; border: 0; color: var(--dsw-alias-label-tertiary); background: transparent; font: inherit; font-variant-numeric: tabular-nums; font-size: 12px; line-height: inherit; cursor: pointer; }
+.clockButton:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }
+.sentence { cursor: pointer; border-radius: 3px; }
+.sentence:hover { background: var(--dsw-alias-bg-module-platform); }
+.sentenceActive, .sentenceActive:hover { background: #ffe9a8; color: #1f1f1f; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+[data-playing="true"] { scroll-margin: 72px 0 180px; }
 .row, .rowMe, .rowPartial { display: grid; grid-template-columns: 4em 6em 1fr; gap: 0 10px; margin: 0; padding: 4px 8px; border-radius: 6px; }
 .rowMe { background: var(--dsw-alias-bg-module-platform); }
 .rowPartial { color: var(--dsw-alias-label-secondary); font-style: italic; }

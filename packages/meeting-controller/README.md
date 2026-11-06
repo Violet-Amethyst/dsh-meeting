@@ -42,6 +42,8 @@ Mount the controller after the seam and at least one provider, and name the prov
 | `maxBufferedBytes` | `1048576` | Queued frame bytes per follower before it is disconnected |
 | `contextMaxChars` | `20000` | Character budget of the transcript rendered into each model request |
 | `meetingsRoot` | `<harness home>/meetings` | Directory holding every meeting directory and saved recording |
+| `sessionsRoot` | `<harness home>/sessions` | JSONL Session store root, which a deleted meeting's log moves out of |
+| `trashRetentionDays` | `30` | Days a deleted meeting stays under `<meetingsRoot>/.trash` before the next Host start removes it |
 | `recordAudio` | `true` | Whether recordings are saved as WAV files; transcription is unaffected |
 | `correction.enabled` | `true` | Whether a model corrects the transcript; when on, stopping corrects the rest instead of re-transcribing the whole recording |
 | `correction.intervalMs` | `600000` | Milliseconds between live correction passes |
@@ -65,6 +67,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 | `enrollVoice(request)` | Enrolls (or replaces) the harness user's reference voice with a registered voiceprint provider; refuses with `meeting/voice-not-enrolled` when no voiceprint provider is mounted or registered under the requested id |
 | `voiceEnrolled()` | Whether `enrollVoice` has succeeded at least once on this deployment |
 | `createMeetingDirectory()` | Creates a new meeting directory under `meetingsRoot`, named by Host-local date and time (`2026-09-28-1405`, then `-2`, `-3`, … when taken), and returns its absolute path |
+| `deleteMeeting(sessionId)` | Moves a finished meeting's directory and recordings to `<meetingsRoot>/.trash/<sessionId>`. Refuses a Session that is recording, re-transcribing or running, that shares its directory, or whose directory is not directly under `meetingsRoot`. The Session log moves at once when no Agent holds it, otherwise at the next Host start |
+| `deletedMeetings()` | Returns the Session ids in the trash, which the meeting list hides |
 | `recordings(agentId)` | The Session's saved recordings, oldest first, each with its start time, duration, and size |
 | `listVocabulary()` / `saveVocabularyTerm(request)` / `deleteVocabularyTerm(term)` | Read and edit the meeting vocabulary; a saved term keeps the given spelling and status |
 
@@ -77,6 +81,8 @@ The browser opens `wss://<origin>/api/meeting.audio?sessionId=&meetingId=&source
 ### Meeting directories and recordings
 
 A new meeting Session runs in its own directory from `createMeetingDirectory()`, so files the model writes during a meeting stay out of code workspaces. While a meeting records with `recordAudio` on, each channel appends raw PCM16 to a hidden part file, placed at the time its first frame arrived. Stopping mixes the channels into one mono 16 kHz 16-bit WAV named `<YYYY-MM-DD-HHmmss>-<meetingId>.wav` before `meeting/stop` is logged; a failed save is logged as that stop's `error` and never blocks the stop. A Session whose working directory is a meeting directory keeps its recordings in `recordings/` there; any other Session keeps them in `<meetingsRoot>/other/<sessionId>/recordings/`. `<meetingsRoot>/.sessions/<sessionId>.path` records where each Session's recordings live.
+
+Recording downloads honour single byte ranges, so a media element can seek; `disposition=inline` omits the attachment header for in-page playback.
 
 `GET` or `HEAD` `/api/meeting.recording?sessionId=&meetingId=` serves one recording as an `audio/wav` attachment behind the same trust fence and cookie as `/api`. It answers 400 for a malformed id and 404 when no finished recording exists, without echoing Host paths.
 

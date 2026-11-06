@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { CaptureError, listInputDevices, startCapture, type AudioCapture, type CaptureBrowser, type CaptureSource, type InputDevice } from './audio-capture.ts'
 import type { CredentialState, MeetingTabInjected } from './face.ts'
 import type {} from './locales.ts'
+import { refineProviderFor, rememberProviders, rememberRefineProvider, rememberedProvider, rememberedRefineProvider } from './provider-choice.ts'
 import css from './meeting.module.css'
 
 /** Sidebar tab owner props, framework hooks, and the injected meeting model. */
@@ -25,13 +26,6 @@ const LANGUAGE_KEY = 'dsh-meeting:language'
 function rememberedLanguage(): MeetingLanguage | undefined {
   try { const value = globalThis.localStorage?.getItem(LANGUAGE_KEY); return LANGUAGES.find(code => code === value) }
   catch { return undefined /* Storage can be blocked; the Host default applies. */ }
-}
-
-/** Per-viewer convenience: the re-transcription provider last chosen in this browser. */
-const REFINE_PROVIDER_KEY = 'dsh-meeting:refine-provider'
-function rememberedRefineProvider(): string {
-  try { return globalThis.localStorage?.getItem(REFINE_PROVIDER_KEY) ?? '' }
-  catch { return '' /* Storage can be blocked; the Host default applies. */ }
 }
 
 /** `startCapture` delivers fixed 100 ms frames. */
@@ -67,7 +61,7 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
   const [othersMode, setOthersMode] = useState<OthersMode>('display')
   const [othersDevice, setOthersDevice] = useState('')
   const [voiceEnrolled, setVoiceEnrolled] = useState<boolean | undefined>(undefined)
-  const [provider, setProvider] = useState('')
+  const [provider, setProvider] = useState(rememberedProvider)
   const [refineProvider, setRefineProvider] = useState(rememberedRefineProvider)
   const [language, setLanguage] = useState<MeetingLanguage | undefined>(rememberedLanguage)
   const [devices, setDevices] = useState<readonly InputDevice[]>([])
@@ -94,7 +88,7 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
   }, [browser])
 
   const environment = state.environment
-  const chosenProvider = provider !== '' ? provider : environment?.defaultProvider ?? ''
+  const chosenProvider = (environment?.providers ?? []).some(item => item.id === provider) ? provider : environment?.defaultProvider ?? ''
   const fileProviders = (environment?.providers ?? []).filter(item => item.fileLabel !== undefined)
   const chosenRefineProvider = fileProviders.some(item => item.id === refineProvider) ? refineProvider : environment?.refineProvider ?? ''
   const chosenLanguage: MeetingLanguage = language ?? LANGUAGES.find(code => code === environment?.defaultLanguage) ?? 'en'
@@ -229,7 +223,13 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
 
     <fieldset className={css.group} disabled={busy || recording}>
       <legend className={css.legend}>{t('provider')}</legend>
-      <select className={css.select} aria-label={t('provider')} value={chosenProvider} onChange={(event) => { setProvider(event.target.value) }}>
+      <select className={css.select} aria-label={t('provider')} value={chosenProvider} onChange={(event) => {
+        const id = event.target.value
+        const refine = refineProviderFor(id, fileProviders.map(item => item.id), chosenRefineProvider)
+        setProvider(id)
+        setRefineProvider(refine)
+        rememberProviders(id, refine)
+      }}>
         {(environment?.providers ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </select>
     </fieldset>
@@ -239,8 +239,7 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
       <select className={css.select} aria-label={t('refineProvider')} value={chosenRefineProvider} onChange={(event) => {
         const id = event.target.value
         setRefineProvider(id)
-        try { globalThis.localStorage?.setItem(REFINE_PROVIDER_KEY, id) }
-        catch { /* Storage can be blocked; the choice still applies to this page. */ }
+        rememberRefineProvider(id)
       }}>
         {fileProviders.map(item => <option key={item.id} value={item.id}>{item.fileLabel}</option>)}
       </select>

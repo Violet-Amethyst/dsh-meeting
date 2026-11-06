@@ -12,7 +12,7 @@ import type { AsrProvider, AsrProviderId, AsrProviderInfo } from './types.ts'
 
 export type * from './types.ts'
 export { asrTimeoutFields, type AsrTimeoutConfig } from './config.ts'
-export { DEFAULT_PAUSE_SEGMENTS, segmentsByPause, vendorHttpError, type PauseSegmentOptions } from './batch.ts'
+export { DEFAULT_PAUSE_SEGMENTS, distinctKeyterms, segmentsByPause, vendorHttpError, type PauseSegmentOptions } from './batch.ts'
 export { AsrCredentialError, resolveAsrApiKey } from './credential.ts'
 export {
   AsrSegmentQueue, AsrTransportError, openAsrWebSocket, segmentsBySpeaker,

@@ -4,7 +4,7 @@
  * timings.
  */
 import { openAsBlob } from 'node:fs'
-import {
+import { distinctKeyterms,
   openAsrWebSocket, segmentsBySpeaker, segmentsByPause, vendorHttpError,
   type AsrFileRequest, type AsrOpenRequest, type AsrProvider, type AsrProviderBalance, type AsrProviderId, type AsrSegment, type AsrStream,
   type AsrWireEvent, type AsrWireProtocol, type AsrWord,
@@ -131,6 +131,9 @@ export function decodeXaiBatch(body: BatchResponse): AsrSegment[] {
   return text.length === 0 ? [] : [{ text, startMs: 0, endMs: toMs(body.duration), final: true }]
 }
 
+/** xAI's documented cap on `keyterm` values per request. */
+const MAX_KEYTERMS = 100
+
 /** Streams to xAI's `/v1/stt` WebSocket. */
 export class XaiProvider implements AsrProvider {
   readonly id: AsrProviderId
@@ -159,6 +162,7 @@ export class XaiProvider implements AsrProvider {
     url.searchParams.set('endpointing', String(this.options.endpointingMs))
     url.searchParams.set('diarize', request.diarize ? 'true' : 'false')
     if (request.language !== undefined) url.searchParams.set('language', request.language)
+    for (const term of distinctKeyterms(request.vocabulary, MAX_KEYTERMS)) url.searchParams.append('keyterm', term)
     const protocol: AsrWireProtocol = {
       readyOnOpen: false,
       farewell: JSON.stringify({ type: 'audio.done' }),
@@ -190,6 +194,7 @@ export class XaiProvider implements AsrProvider {
       // Written-form numbers require a language hint; without one the vendor rejects `format`.
       form.set('format', 'true')
     }
+    for (const term of distinctKeyterms(request.vocabulary, MAX_KEYTERMS)) form.append('keyterm', term)
     // xAI ignores fields placed after the file.
     form.set('file', await openAsBlob(request.path, { type: 'audio/wav' }), 'meeting.wav')
     const response = await (this.options.fetch ?? fetch)(this.options.batchEndpoint, {

@@ -3,7 +3,7 @@
  * in the `Authorization` header, binary PCM in, `Turn` messages out.
  */
 import { openAsBlob } from 'node:fs'
-import {
+import { distinctKeyterms,
   openAsrWebSocket, segmentsBySpeaker, segmentsByPause, vendorHttpError,
   type AsrFileRequest, type AsrOpenRequest, type AsrProvider, type AsrProviderId, type AsrSegment, type AsrStream, type AsrWireEvent,
   type AsrWireProtocol, type AsrWord,
@@ -145,25 +145,8 @@ export function assemblyAiModelName(model: string): string {
   return `Universal-${match[1]}${match[2] === undefined ? '' : `.${match[2]}`}${match[3] === undefined ? '' : ' Pro'}`
 }
 
-/**
- * Trim a vocabulary to what AssemblyAI accepts: distinct non-empty phrases of at most six words, first `limit` kept.
- * @param vocabulary - favoured words and phrases in priority order.
- * @param limit - the vendor's term cap for this API.
- * @returns the terms to send; empty when none qualify.
- */
-export function assemblyAiKeyterms(vocabulary: readonly string[] | undefined, limit: number): string[] {
-  const seen = new Set<string>()
-  const terms: string[] = []
-  for (const raw of vocabulary ?? []) {
-    const term = raw.trim().replace(/\s+/gu, ' ')
-    const key = term.toLowerCase()
-    if (term === '' || term.length > 50 || term.split(' ').length > 6 || seen.has(key)) continue
-    seen.add(key)
-    terms.push(term)
-    if (terms.length >= limit) break
-  }
-  return terms
-}
+/** The vendor-neutral keyterm filter, under the name this provider's API documents. */
+export const assemblyAiKeyterms = distinctKeyterms
 
 /** Streams to AssemblyAI's v3 real-time endpoint. */
 export class AssemblyAiProvider implements AsrProvider {

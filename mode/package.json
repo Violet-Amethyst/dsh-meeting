@@ -1,6 +1,6 @@
 {
   "name": "dsh-meeting-mode",
-  "version": "0.5.0",
+  "version": "0.7.3",
   "description": "Meeting mode for DeepSeek Harness: live transcription, DeepSeek correction with a learned vocabulary, and in-meeting answers.",
   "private": true,
   "type": "module",

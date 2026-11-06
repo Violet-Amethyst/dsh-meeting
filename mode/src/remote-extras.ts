@@ -39,16 +39,18 @@ export function withTextTest(face: any): any {
   const enroll = items.find((item: any) => item.method === 'enrollVoice')
   if (!environment || !enroll) throw new Error('Meeting environment or voice enrollment invocation is unavailable')
   const termSchema = z.object({ term: z.string(), heardAs: z.array(z.string()).readonly(), status: z.enum(['candidate', 'confirmed']), source: z.enum(['auto', 'user']), meetings: z.number(), updatedAt: z.string() })
-  const vocabularyMethod = (method: string, line: number, parameter: (() => any) | undefined, result: () => any): any => ({
+  const addedMethod = (method: string, line: number, parameter: (() => any) | undefined, result: () => any): any => ({
     ...(parameter === undefined ? environment : enroll), id: `dsh-meeting-mode#meeting/${method}`, method,
     parameters: parameter === undefined ? [] : [{ ...enroll.parameters[0], codec: { mode: 'strict', typeSymbol: `dsh-meeting-mode#meeting/${method}:request`, create: parameter } }],
     result: { mode: 'strict', typeSymbol: `dsh-meeting-mode#meeting/${method}:result`, create: result },
     sourceLocation: { file: 'packages/meeting-controller/src/index.ts', line, column: 3 },
   })
-  const vocabulary = [
-    vocabularyMethod('listVocabulary', 2, undefined, () => z.array(termSchema).readonly()),
-    vocabularyMethod('saveVocabularyTerm', 3, () => z.object({ term: z.string().min(1).max(80), heardAs: z.array(z.string().max(80)).max(20).optional(), status: z.enum(['candidate', 'confirmed']) }), () => z.void()),
-    vocabularyMethod('deleteVocabularyTerm', 4, () => z.string().min(1).max(80), () => z.void()),
+  const added = [
+    addedMethod('listVocabulary', 2, undefined, () => z.array(termSchema).readonly()),
+    addedMethod('saveVocabularyTerm', 3, () => z.object({ term: z.string().min(1).max(80), heardAs: z.array(z.string().max(80)).max(20).optional(), status: z.enum(['candidate', 'confirmed']) }), () => z.void()),
+    addedMethod('deleteVocabularyTerm', 4, () => z.string().min(1).max(80), () => z.void()),
+    addedMethod('deleteMeeting', 5, () => z.string().min(1).max(128), () => z.void()),
+    addedMethod('deletedMeetings', 6, undefined, () => z.array(z.string()).readonly()),
   ]
-  return { ...face, [key]: [...items.map(extended), test, refine, ...vocabulary] }
+  return { ...face, [key]: [...items.map(extended), test, refine, ...added] }
 }

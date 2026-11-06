@@ -33,7 +33,8 @@ import { AssistantHost, type AssistantHostPolicy } from './assistant-host.ts'
 import { MicVerification } from './mic-verification.ts'
 import { VocabularyStore, correctStretch, newCorrectionState, splitStretch, type CorrectionPolicy, type CorrectionState } from './correction-runner.ts'
 import type { CorrectionSegment } from './correction.ts'
-import { BYTES_PER_MS, MeetingRecorder, RecordingStore, WAV_HEADER_BYTES, extractWindow, isSafeSegment, mixRecording } from './recorder.ts'
+import { MeetingTrash } from './meeting-trash.ts'
+import { BYTES_PER_MS, MeetingRecorder, RecordingStore, WAV_HEADER_BYTES, extractWindow, isSafeSegment, mixRecording, parseByteRange } from './recorder.ts'
 import type { AssistantModelSelection, AssistantSnapshot } from './assistant-data.ts'
 import type {
   EnrollVoiceRequest, MeetingEnvironment, MeetingFrame, MeetingId, MeetingInfo, MeetingPartial, MeetingRecordingInfo, MeetingSource,
@@ -77,6 +78,10 @@ export interface Config {
   readonly micVerificationRetentionMs: number
   /** Directory holding every meeting directory and saved recording; defaults to `meetings` under the harness home. */
   readonly meetingsRoot?: string | undefined
+  /** Root of the JSONL Session store, which deleted meetings' logs move out of; defaults to `sessions` under the harness home. */
+  readonly sessionsRoot?: string | undefined
+  /** Days a deleted meeting stays on disk before removal. */
+  readonly trashRetentionDays: number
   /** Whether recordings are saved as WAV files; transcription is unaffected. */
   readonly recordAudio: boolean
   /** Whether stopping a meeting re-transcribes its saved recording in one request and replaces the live transcript. */
@@ -227,6 +232,8 @@ export class MeetingController extends TypertRemoteService {
     contextMaxChars: z.number().step(1).min(1).default(20_000),
     micVerificationRetentionMs: z.number().step(1).min(1000).default(30_000),
     meetingsRoot: z.union([z.string(), z.const(undefined)]),
+    sessionsRoot: z.union([z.string(), z.const(undefined)]),
+    trashRetentionDays: z.number().min(0).default(30),
     recordAudio: z.boolean().default(true),
     autoRefine: z.boolean().default(true),
     liveRefineIntervalMs: z.number().step(1).min(0).default(120_000),
@@ -261,6 +268,7 @@ export class MeetingController extends TypertRemoteService {
   /** Memoized handle on the voiceprint domain; opened at most once, closed on disposal. */
   private voiceprintDomainOpen: Promise<Domain<typeof voiceprintDomainSpec>> | undefined
   private readonly recordingStore: RecordingStore
+  private readonly trash: MeetingTrash
   /** Durable vocabulary shared by every Session. */
   private readonly vocabulary: VocabularyStore
 
@@ -275,6 +283,9 @@ export class MeetingController extends TypertRemoteService {
     }
     ctx.sessionProjections.register(meetingProjection)
     this.recordingStore = new RecordingStore(config.meetingsRoot ?? join(resolveDshHome(), 'meetings'))
+    this.trash = new MeetingTrash(this.recordingStore.root, config.sessionsRoot ?? join(resolveDshHome(), 'sessions'), config.trashRetentionDays * 86_400_000)
+    void this.trash.sweep(id => this.ctx.get('agents')?.get(id as SessionId) !== undefined, Date.now(), message => ctx.logger.warn(message))
+      .catch((error: unknown) => { ctx.logger.warn(`meeting trash sweep failed: ${String(error)}`) })
     this.vocabulary = new VocabularyStore(ctx, config.correction)
     this.assistant = config.assistant ? new AssistantHost(ctx, config.assistant) : undefined
     ctx.inject(['systemPrompt'], (scope) => {
@@ -432,6 +443,37 @@ export class MeetingController extends TypertRemoteService {
   @Remote
   async deleteVocabularyTerm(term: string): Promise<void> {
     await this.vocabulary.remove(term)
+  }
+
+  /**
+   * Delete a finished meeting: it leaves the meeting list at once and its files move to the trash for `trashRetentionDays`.
+   * Sessions outside the meetings root are refused, so a code workspace is never touched.
+   * @param sessionId - the meeting Session.
+   * @throws when the Session is unknown, recording, re-transcribing, running, outside the meetings root, or shares its directory.
+   */
+  @Remote
+  async deleteMeeting(sessionId: string): Promise<void> {
+    const id = sessionId as SessionId
+    const records = await this.ctx.get('sessionQuery')?.listSessions()
+    if (records === undefined) throw new RemoteError('meeting/unavailable', 'Session listing is unavailable, so the meeting cannot be located', {})
+    const record = records.find(item => item.header.id === id)
+    if (record === undefined) throw new RemoteError('meeting/unavailable', `Session "${sessionId}" does not exist`, {})
+    const cwd = record.header.cwd
+    if (!this.trash.ownsMeetingDirectory(cwd)) throw new RemoteError('meeting/unavailable', 'Only meetings in their own meeting directory can be deleted', {})
+    if (records.some(item => item.header.id !== id && item.header.cwd === cwd)) throw new RemoteError('meeting/unavailable', 'Another Session uses this meeting directory', {})
+    const owner = this.owners.get(id)
+    if (owner?.meeting !== undefined) throw new RemoteError('meeting/unavailable', 'Stop the recording before deleting this meeting', {})
+    if (owner?.refining !== undefined) throw new RemoteError('meeting/unavailable', 'Wait for the re-transcription to finish before deleting this meeting', {})
+    const agent = this.ctx.get('agents')?.get(id)
+    if (agent?.status === 'running') throw new RemoteError('meeting/unavailable', 'Wait for the running task to finish before deleting this meeting', {})
+    await this.trash.discard(id, cwd, Date.now())
+    if (agent === undefined && await this.trash.moveSessionLog(id)) this.ctx.emit('api-session/removed', id)
+  }
+
+  /** @returns the Session ids of every deleted meeting, which the meeting list hides. */
+  @Remote
+  async deletedMeetings(): Promise<string[]> {
+    return await this.trash.list()
   }
 
   /**
@@ -895,7 +937,10 @@ export class MeetingController extends TypertRemoteService {
     })()
   }
 
-  /** Serve one saved recording as a WAV attachment; errors never echo Host paths. */
+  /**
+   * Serve one saved recording as WAV, honouring byte ranges so a media element can seek; errors never echo Host paths.
+   * `disposition=inline` omits the attachment header for in-page playback.
+   */
   private async recordingResponse(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     const sessionId = query.get('sessionId') ?? ''
@@ -903,15 +948,21 @@ export class MeetingController extends TypertRemoteService {
     if (!isSafeSegment(sessionId) || !isSafeSegment(meetingId)) return new Response('missing or invalid sessionId or meetingId', { status: 400 })
     const recording = await this.recordingStore.find(sessionId, meetingId)
     if (recording === undefined) return new Response('recording not found', { status: 404 })
+    const range = parseByteRange(request.headers.get('range'), recording.bytes)
+    if (range === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'content-range': `bytes */${String(recording.bytes)}` } })
+    const span = range ?? { start: 0, end: recording.bytes - 1 }
     const headers = {
       'content-type': 'audio/wav',
-      'content-length': String(recording.bytes),
-      'content-disposition': `attachment; filename="meeting-${recording.fileName.slice(0, 17)}.wav"`,
+      'content-length': String(span.end - span.start + 1),
+      'accept-ranges': 'bytes',
+      ...range === undefined ? {} : { 'content-range': `bytes ${String(span.start)}-${String(span.end)}/${String(recording.bytes)}` },
+      ...query.get('disposition') === 'inline' ? {} : { 'content-disposition': `attachment; filename="meeting-${recording.fileName.slice(0, 17)}.wav"` },
       'cache-control': 'no-store',
     }
-    if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
-    const body = Readable.toWeb(createReadStream(recording.path)) as ReadableStream<Uint8Array>
-    return new Response(body, { status: 200, headers })
+    const status = range === undefined ? 200 : 206
+    if (request.method === 'HEAD') return new Response(null, { status, headers })
+    const body = Readable.toWeb(createReadStream(recording.path, { start: span.start, end: span.end })) as ReadableStream<Uint8Array>
+    return new Response(body, { status, headers })
   }
 
   /**
