@@ -5,14 +5,22 @@ import { readFile, readdir, mkdir, symlink, lstat, realpath } from 'node:fs/prom
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const harness = resolve(root, '../../deepseek-harness')
 export const require = createRequire(join(harness, 'package.json'))
+/** The installed DSH esbuild package: the `.bin` shim when present, else the newest copy in the pnpm store. */
+async function installedEsbuildDir() {
+ const shim=await readFile(join(harness,'node_modules/.bin/esbuild'),'utf8').catch(error=>{if(error.code==='ENOENT')return null;throw error})
+ const target=shim?.match(/^# cmd-shim-target=(.+)$/m)?.[1]
+ if(target)return dirname(dirname(target))
+ const store=join(harness,'node_modules/.pnpm')
+ const copies=(await readdir(store)).filter(name=>/^esbuild@\d/.test(name))
+ const newest=copies.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})).at(-1)
+ if(!newest)throw new Error('Cannot find an installed esbuild in the DSH checkout; install its locked dependencies first.')
+ return join(store,newest,'node_modules/esbuild')
+}
 export async function loadBuildTools() {
  let esbuild
  try { esbuild=require('esbuild') } catch(error) {
   if(error.code!=='MODULE_NOT_FOUND')throw error
-  const shim=await readFile(join(harness,'node_modules/.bin/esbuild'),'utf8')
-  const target=shim.match(/^# cmd-shim-target=(.+)$/m)?.[1]
-  if(!target)throw new Error('Cannot resolve the installed DSH esbuild executable; install its locked dependencies first.')
-  esbuild=require(dirname(dirname(target)))
+  esbuild=require(await installedEsbuildDir())
  }
  return {build:esbuild.build,transform:require('lightningcss').transform}
 }
