@@ -3,7 +3,8 @@ import { dirname, resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFile, readdir, mkdir, symlink, lstat, realpath } from 'node:fs/promises'
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const harness = resolve(root, '../../deepseek-harness')
+/** The DSH checkout this plugin runs inside: `DSH_HARNESS_ROOT`, else the sibling 0.2.2 worktree. */
+export const harness = resolve(process.env.DSH_HARNESS_ROOT ?? resolve(root, '../../deepseek-harness-0.2.2'))
 export const require = createRequire(join(harness, 'package.json'))
 /** The installed DSH esbuild package: the `.bin` shim when present, else the newest copy in the pnpm store. */
 async function installedEsbuildDir() {
