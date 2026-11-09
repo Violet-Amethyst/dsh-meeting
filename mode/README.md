@@ -2,11 +2,11 @@
 
 会议插件提供独立的 Web App manifest 和 180/192/512 PNG 图标，沿用桌面 DeepSeek 鲸鱼标识。Safari 登录后，选择分享 → 添加到主屏幕；若出现「作为网页 App 打开」开关则开启。启动地址保持 `/`，不把登录令牌写进 manifest。界面在窄屏收起会议列表和控制栏，通过顶部按钮展开；现场会议在 iPad 上只选择麦克风。不支持浏览器共享音频的平台默认不勾选该来源。
 
-本机 `scripts/background-web.mjs` 由 `com.violetamethyst.dsh-meeting-background` LaunchAgent 管理，运行同一份 DSH web profile，监听 `127.0.0.1:4750`。Tailscale Serve 在私有网络 HTTPS 8443 端口转发到该监听；原有 443 服务保留。`runtime/background-web.json` 和同目录的 LaunchAgent plist 是本机部署配置，需要换成目标机器的路径。后台日志不输出启动登录令牌，连接地址存放在权限为 0600 的 `~/.dsh/runtime/meeting-web/connection.json`。
+共享后台是可选组件，由 `scripts/service.mjs` 安装（见下文「共享后台服务」），运行同一份 DSH web profile，默认监听 `127.0.0.1:4750`。iPad 通过任一 HTTPS 反向代理访问，例如 Tailscale Serve 把私有网络的 HTTPS 8443 转发到该端口，安装时用 `--public-url` 传入代理地址。后台日志不输出启动登录令牌，连接地址存放在权限为 0600 的 `$DSH_HOME/runtime/meeting-web/connection.json`（默认 `~/.dsh/...`）。
 
 首次登录使用连接文件中的 `ipadLoginUrl`（`/meeting-app/login?token=…`）。该页面调用原有 `connection.authorizeIndex` 校验启动令牌并签发原 Cookie，返回「登录完成」页面后由用户点「打开会议」进入根目录，避免把外部导航和 Cookie 校验留在同一个 HTTP 重定向链。Cookie 的签名、有效期、HttpOnly、SameSite=Strict 和 API 信任检查均沿用 DSH。无凭据或无效凭据仅显示登录提示，不提供会议访问。二维码只用于首次登录；后台重启后需更新尚未使用的启动链接，已签发的有效 Cookie 可继续使用。
 
-更新后的桌面壳通过 `sharedServerUrlFile` 读取该连接文件，因此桌面与 iPad 共享对话、项目背景和会议记录。退出桌面应用不会结束共享后台。电脑必须保持开机、登录、联网并运行 Tailscale；休眠或关机会使 iPad 失去服务。转写和模型应答需要联网，录音时保持 iPad 网页应用在前台。当前验证了 HTTPS 页面、RPC、iPad 尺寸布局、PWA 元数据和退出桌面后的持续访问；iPad 真机麦克风授权、真实转写和延迟仍需用户验证。
+更新后的桌面壳通过 `sharedServerUrlFile` 读取该连接文件，因此桌面与 iPad 共享对话、项目背景和会议记录。退出桌面应用不会结束共享后台。电脑必须保持开机、登录、联网，并运行所用的 HTTPS 代理（如 Tailscale）；休眠或关机会使 iPad 失去服务。转写和模型应答需要联网，录音时保持 iPad 网页应用在前台。当前验证了 HTTPS 页面、RPC、iPad 尺寸布局、PWA 元数据和退出桌面后的持续访问；iPad 真机麦克风授权、真实转写和延迟仍需用户验证。
 
 ## 对话设置回答风格与文字测试（2026-10-08）
 
@@ -24,35 +24,62 @@
 
 # Meeting mode plugin
 
-可安装的会议插件，版本 0.7.3，适配 `engines.dsh` 声明的 DSH 范围（当前 `>=0.2.1-rc.2 <0.3.0`）和当前 Tauri 桌面壳。界面通过公开的 `shell.overlay` 接口接管三栏：会议列表、对话/协助/会议/轨迹四个页签、音频控制及笔记。点击「返回 DSH」可回到普通工作区。启动时默认进入会议模式。
+可安装的会议插件，版本 0.8.0，适配 `engines.dsh` 声明的 DSH 范围（当前 `>=0.2.1-rc.2 <0.3.0`）和当前 Tauri 桌面壳。界面通过公开的 `shell.overlay` 接口接管三栏：会议列表、对话/协助/会议/轨迹四个页签、音频控制及笔记。点击「返回 DSH」可回到普通工作区。
 
-会议控制器、两个 ASR 提供商（xAI、AssemblyAI）、声纹注册表、会议词典与 DeepSeek 校正、会议和协助投影、客户端模型及视图都在插件里。普通对话、轨迹、模型目录、凭据和会话持久化仍复用 DSH 服务；这不是完全独立的应用。没有修改 DSH 源码。
+会议控制器、两个 ASR 提供商（xAI、AssemblyAI）、声纹注册表、会议词典与 DeepSeek 校正、会议和协助投影、客户端模型及视图都在插件里。普通对话、轨迹、模型目录、凭据和会话持久化仍复用 DSH 服务；这不是完全独立的应用。没有修改 DSH 源码。设计说明见 [便携安装](../notes/2026-11-09-portable-install.md)。
 
-## 当前机器安装
+## 安装与卸载
 
-需要 Node 24，以及相邻目录 `../../deepseek-harness` 中已安装并构建、版本落在 `engines.dsh` 范围内的 DSH。构建脚本自动链接 DSH 的服务依赖，并检查每个依赖的版本都在声明范围内，不访问网络；安装脚本先检查 DSH 版本。
-
-```sh
-cd mode
-node scripts/install.mjs --profile web
-```
-
-Tauri 应用实际使用的是 **web** profile；安装到 desktop profile 对这份应用不生效。使用共享后台时，构建或安装新版插件后需要重启上述后台服务；仅重开桌面窗口不会重启后台。
-
-等价的直接 DSH 命令（插件已构建时）：
+需要版本落在 `engines.dsh` 范围内的 `dsh`（npm 安装或源码构建均可）。插件包自带构建好的 `lib/`，DSH 依赖由正在运行的 DSH 提供，不另外安装。
 
 ```sh
-cd ../../deepseek-harness
-node apps/cli/lib/bin.js plugin --profile web add link:<dsh-meeting 的绝对路径>/mode --offline --config.auto-install-peers=false
+dsh plugin --profile web add ./dsh-meeting-mode-0.8.0.tgz
 ```
 
-如果 PATH 中的 `dsh --version` 也在 `engines.dsh` 范围内，可以直接写：
+安装包由开发者运行 `node scripts/pack.mjs` 生成，位于 `dist/`。Tauri 应用和 `dsh web` 使用 **web** profile；官方 Electron 桌面使用 `--profile desktop`。卸载：
 
 ```sh
-dsh plugin --profile web add link:<dsh-meeting 的绝对路径>/mode --offline --config.auto-install-peers=false
+dsh plugin --profile web remove dsh-meeting-mode
 ```
 
-不要用版本不在范围内的旧全局 `dsh` 安装本插件。官方 Electron 桌面配置才使用 `--profile desktop`。
+会议录音和会话留在 `$DSH_HOME/meetings` 与 `$DSH_HOME/sessions`，卸载不删除。
+
+**云服务。** 实时转写和校准需要 AssemblyAI 或 xAI 的 API key，通过 DSH 凭据读取 `ASSEMBLYAI_API_KEY` / `XAI_API_KEY`（例如写入 `$DSH_HOME/.env`）。插件默认用 AssemblyAI、英语；在 profile 的 `cordis.patch.yml` 中覆盖整行配置即可修改：
+
+```yaml
+- id: dsh-meeting-mode
+  config:
+    defaultProvider: xai
+    refineProvider: xai
+    defaultLanguage: zh
+```
+
+xAI 的用量查询另需 `asr-xai` 行的 `managementKeyEnv` 与 `teamId`，不配置时不影响转写。
+
+## 共享后台服务（可选）
+
+插件在普通 `dsh --profile web` 里即可使用。iPad 主屏幕应用和 Tauri 桌面壳需要一个常驻后台，由插件包里的 `scripts/service.mjs` 安装和移除：
+
+```sh
+S="${DSH_HOME:-$HOME/.dsh}/profiles/web/node_modules/dsh-meeting-mode/scripts/service.mjs"
+node "$S" install --public-url https://<主机>.ts.net:8443/   # 可省略 --public-url，只在本机访问
+node "$S" status
+node "$S" restart        # 构建或升级插件、升级 Node 后
+node "$S" uninstall      # 卸载插件前先执行
+```
+
+`install` 写入 `$DSH_HOME/runtime/meeting-web/` 下的 `service.json`、`run.sh`、`background-web.mjs`，在 macOS 上再写入 `~/Library/LaunchAgents/dsh-meeting-mode.background.plist` 并启动；`uninstall` 只删除 `service.json` 中 `owned` 列出的文件。其他选项：`--port`、`--host`、`--trusted-host`、`--profile`、`--cwd`（DSH 读取该目录的 `.env`，默认 `$DSH_HOME`）、`--dsh`（`dsh` 命令或 `apps/cli/lib/bin.js`，默认 PATH 中的 `dsh`）、`--node`（固定某个 Node）、`--replace <旧 label>`（替换手写的旧 LaunchAgent）。非 macOS 平台加 `--no-launchd` 安装，再用自己的进程管理器运行 `node "$S" run`。
+
+服务不记录 Node 版本：`run.sh` 每次启动时查找 `node`（依次查 mise、asdf、Volta 的 shim 和 Homebrew），所以用 mise 等工具切换 Node 后执行一次 `restart` 即可。`dsh` 若装在某个 Node 版本目录里（如 npm 全局安装到 mise 的 `installs/node/<版本>`），只记录命令名 `dsh`，每次启动时在 PATH 中查找。
+
+## 开发
+
+构建、测试和 `smoke.mjs` 需要一份已构建的 DSH 源码：设置 `DSH_HARNESS_ROOT`，或把路径写入 `mode/.dsh-harness-root`（不进 git）。脚本把该源码的 DSH 包链接到 `mode/node_modules`，检查版本范围，不访问网络；源码位置变化时自动改指向。
+
+```sh
+node scripts/install.mjs --profile web          # 打包后安装到该源码 CLI 的 profile
+node scripts/install.mjs --profile web --link   # 链接本目录，重新构建并重启后即生效
+```
 
 ## 升级 DSH 之后
 
@@ -64,7 +91,7 @@ node scripts/smoke.mjs
 node scripts/test.mjs
 ```
 
-`smoke.mjs` 不启动应用，检查：DSH 版本是否在范围内（用 DSH 自己的启动规则判断）、后端用到的每个 DSH 导出是否还在、前端用到的每个成员是否还在 DSH 类型里、注入的前端服务包是否还在、`persistBatch` 是否还在，以及 `lib/host.js` 能否加载。失败时会列出具体哪一项坏了。通过后重启后台服务。DSH 升到 0.3 时范围不再覆盖，必须先跑 `smoke.mjs`，确认没问题再放宽 `engines.dsh`。
+`smoke.mjs` 不启动应用，检查：DSH 版本是否在范围内（用 DSH 自己的启动规则判断）、后端用到的每个 DSH 导出是否还在、前端用到的每个成员是否还在 DSH 类型里、注入的前端服务包是否还在、`persistBatch` 是否还在，以及 `lib/host.js` 能否加载。失败时会列出具体哪一项坏了。通过后执行 `node scripts/service.mjs restart`。DSH 升到 0.3 时范围不再覆盖，必须先跑 `smoke.mjs`，确认没问题再放宽 `engines.dsh`。
 
 ## 构建与验证
 

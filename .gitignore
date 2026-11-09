@@ -9,9 +9,9 @@ packages/**/lib/
 # local verification screenshots contain real session content
 mode/*.jpg
 
-# machine-specific launchd deployment: home paths and the tailnet host name
-mode/runtime/background-web.json
-mode/runtime/*.plist
+# development-only pointer to the DSH checkout and packed tarballs
+mode/.dsh-harness-root
+mode/dist/
 
 .env
 .env.*

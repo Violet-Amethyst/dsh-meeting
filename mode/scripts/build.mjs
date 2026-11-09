@@ -28,7 +28,7 @@ for (const face of ['host','remote','typert']) {
 const cssPlugin = { name: 'meeting-css', setup(builder) {
  builder.onLoad({ filter: /\.module\.css$/ }, async args => {
   const result = transform({ filename: args.path, code: Buffer.from(await readFile(args.path)), cssModules: true })
-  const classes = Object.fromEntries(Object.entries(result.exports).map(([key, value]) => [key,value.name]))
+  const classes = Object.fromEntries(Object.entries(result.exports).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, value]) => [key,value.name]))
   const code = result.code.toString()
   return { loader: 'js', contents: `const css=${JSON.stringify(code)};if(typeof document!=='undefined'){const tag=document.createElement('style');tag.dataset.plugin='dsh-meeting-mode';tag.textContent=css;document.head.appendChild(tag)};export default ${JSON.stringify(classes)};` }
  })

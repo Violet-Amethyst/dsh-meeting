@@ -1,19 +1,27 @@
-/** Install into a profile of the sibling DSH checkout's CLI, after checking that its version satisfies `engines.dsh`. */
-import {spawnSync} from 'node:child_process'
-import {readFile} from 'node:fs/promises'
-import {join} from 'node:path'
-import {root,harness,require} from './runtime.mjs'
-const args=process.argv.slice(2)
-if(args.length>2 || (args.length && args[0]!=='--profile'))throw new Error('Usage: node scripts/install.mjs [--profile web|desktop]')
-const profile=args[1] ?? 'web'
-if(!['web','desktop'].includes(profile))throw new Error('Choose web for Tauri, or desktop for the official Electron profile')
-function run(command,args){const result=spawnSync(command,args,{stdio:'inherit'});if(result.error)throw result.error;if(result.status!==0)process.exit(result.status ?? 1)}
-const cli=join(harness,'apps/cli/lib/bin.js')
-const version=spawnSync(process.execPath,[cli,'--version'],{encoding:'utf8'})
-if(version.status!==0)throw new Error(`Build DSH first; ${cli} --version failed`)
-const range=JSON.parse(await readFile(join(root,'package.json'),'utf8')).engines.dsh
-const running=version.stdout.trim()
-if(!require('semver').satisfies(running,range,{includePrerelease:true}))throw new Error(`DSH ${running} is outside this plugin's engines.dsh range ${range}`)
-run(process.execPath,[join(root,'scripts/build.mjs')])
-run(process.execPath,[cli,'plugin','--profile',profile,'add',`link:${root}`,'--offline','--config.auto-install-peers=false'])
-console.log(`Meeting mode installed into ${profile}. Restart the application to load its Host and Client.`)
+/**
+ * Development install into a profile of the development DSH checkout (or `--dsh <cli>`), after checking that its
+ * version satisfies `engines.dsh`. Default: pack a tarball and install it, as users do. `--link`: link this checkout,
+ * so a rebuild takes effect after a restart.
+ *
+ *   node scripts/install.mjs [--profile web] [--link] [--dsh <path to dsh or apps/cli/lib/bin.js>]
+ */
+import { spawnSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { root, harness, require } from './runtime.mjs'
+
+const { values } = parseArgs({ options: { profile: { type: 'string', default: 'web' }, link: { type: 'boolean', default: false }, dsh: { type: 'string' } }, strict: true })
+function run(command, args) { const result = spawnSync(command, args, { stdio: 'inherit' }); if (result.error) throw result.error; if (result.status !== 0) process.exit(result.status ?? 1) }
+const cli = values.dsh === undefined ? join(harness, 'apps/cli/lib/bin.js') : resolve(values.dsh)
+const dsh = cli.endsWith('.js') ? [process.execPath, [cli]] : [cli, []]
+const version = spawnSync(dsh[0], [...dsh[1], '--version'], { encoding: 'utf8' })
+if (version.status !== 0) throw new Error(`${cli} --version failed; build DSH first`)
+const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+const running = version.stdout.trim()
+if (!require('semver').satisfies(running, manifest.engines.dsh, { includePrerelease: true })) throw new Error(`DSH ${running} is outside this plugin's engines.dsh range ${manifest.engines.dsh}`)
+let spec
+if (values.link) { run(process.execPath, [join(root, 'scripts/build.mjs')]); spec = `link:${root}` }
+else { run(process.execPath, [join(root, 'scripts/pack.mjs')]); spec = join(root, 'dist', `dsh-meeting-mode-${manifest.version}.tgz`) }
+run(dsh[0], [...dsh[1], 'plugin', '--profile', values.profile, 'add', spec])
+console.log(`Meeting mode installed into ${values.profile}. Restart the application (or: node scripts/service.mjs restart).`)

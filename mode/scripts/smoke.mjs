@@ -1,5 +1,5 @@
 /**
- * Check the built plugin against the sibling DSH checkout without starting the app: the version range, every DSH
+ * Check the built plugin against the development DSH checkout (`DSH_HARNESS_ROOT` or `.dsh-harness-root`) without starting the app: the version range, every DSH
  * export the Host and Client bundles use, the injected Client services, the persistence adapter, and the Host entry.
  * Run after `pnpm run build` in DSH and `node scripts/build.mjs` here; a failure names what an upgrade broke.
  */

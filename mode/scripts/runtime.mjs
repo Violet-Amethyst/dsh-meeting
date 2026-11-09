@@ -1,10 +1,18 @@
 import { createRequire } from 'node:module'
 import { dirname, resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFile, readdir, mkdir, symlink, lstat, realpath } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { readFile, readdir, mkdir, symlink, lstat, realpath, unlink } from 'node:fs/promises'
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-/** The DSH checkout this plugin runs inside: `DSH_HARNESS_ROOT`, else the sibling 0.2.2 worktree. */
-export const harness = resolve(process.env.DSH_HARNESS_ROOT ?? resolve(root, '../../deepseek-harness-0.2.2'))
+/** Development-only: the built DSH checkout that build, test and smoke compile against. Installed plugins never read it. */
+function harnessRoot() {
+ const fromEnv=process.env.DSH_HARNESS_ROOT
+ if(fromEnv)return resolve(fromEnv)
+ const file=join(root,'.dsh-harness-root')
+ try{const value=readFileSync(file,'utf8').trim();if(value)return resolve(root,value)}catch(error){if(error.code!=='ENOENT')throw error}
+ throw new Error(`Set DSH_HARNESS_ROOT to a built DSH checkout, or write its path into ${file} (git-ignored).`)
+}
+export const harness = harnessRoot()
 export const require = createRequire(join(harness, 'package.json'))
 /** The installed DSH esbuild package: the `.bin` shim when present, else the newest copy in the pnpm store. */
 async function installedEsbuildDir() {
@@ -25,7 +33,7 @@ export async function loadBuildTools() {
  }
  return {build:esbuild.build,transform:require('lightningcss').transform}
 }
-/** @returns every DSH and vendored package of the sibling checkout, by name, mapped to its package.json path. */
+/** @returns every DSH and vendored package of the development checkout, by name, mapped to its package.json path. */
 export async function workspacePackages(){
  const workspace=new Map()
  async function scan(dir){
@@ -37,7 +45,7 @@ export async function workspacePackages(){
  await scan(join(harness,'vendor'))
  return workspace
 }
-/** Link the checkout's DSH runtime peers so `link:` plugins resolve the same services; each must satisfy the declared range. */
+/** Link the checkout's DSH runtime peers for build, test, smoke and `link:` installs; each must satisfy the declared range. */
 export async function linkRuntimePeers(){
  const manifest=JSON.parse(await readFile(join(root,'package.json'),'utf8'))
  const workspace=await workspacePackages()
@@ -49,7 +57,10 @@ export async function linkRuntimePeers(){
   const link=join(root,'node_modules',name)
   await mkdir(dirname(link),{recursive:true})
   const existing=await lstat(link).catch(error=>{if(error.code==='ENOENT')return null;throw error})
-  if(existing){if(await realpath(link)!==await realpath(target))throw new Error(`Runtime link already points elsewhere: ${name}`)}
-  else await symlink(target,link,'dir')
+  if(existing&&!existing.isSymbolicLink())throw new Error(`${link} is not a runtime link; remove it before building`)
+  // A link left by an earlier checkout is re-pointed: the current checkout is the only one these scripts build against.
+  if(existing&&await realpath(link).catch(error=>{if(error.code==='ENOENT')return null;throw error})===await realpath(target))continue
+  if(existing)await unlink(link)
+  await symlink(target,link,'dir')
  }
 }
