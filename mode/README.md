@@ -8,12 +8,13 @@ Live meeting transcription, speaker labels, reply suggestions, and summaries in 
 
 [上下分屏示例](assets/screenshots/meeting-split.png) · [会议纪要示例](assets/screenshots/meeting-summary.png) · [语音服务配置示例](assets/screenshots/provider-setup.png)
 
-## 快速开始
+## 首次配置
 
 1. 安装插件并重启 DSH，从侧边栏打开「会议模式」。
 2. 点「新建会议」，在「识别服务」选择厂商，打开厂商控制台开通服务，再通过会议界面保存自己的凭据。
-3. 选择麦克风和识别语言，点「开始会议」。在「会议」查看转写，在「协助」查看回复建议。
-4. 结束会议后到「总结」查看自动生成的纪要。「会议」页可下载 WAV 录音和 TXT 转写。需要整段重新转写时，先配置「校准服务」，再点「完整校准录音」。
+3. 在 DeepSeek Harness 的「设置 → 模型」找到 DeepSeek 卡片，添加自己的 API Key，供会中协助和会后纪要使用。[图解首次配置](../README.md#首次配置)
+4. 选择麦克风和识别语言，点「开始会议」。在「会议」查看转写，在「协助」查看回复建议。
+5. 结束会议后到「总结」查看自动生成的纪要。「会议」页可下载 WAV 录音和 TXT 转写。需要整段重新转写时，先配置「校准服务」，再点「完整校准录音」。
 
 音频会发送到所选语音服务。使用协助或生成纪要时，相关文本会发送到所选模型服务。点击「返回 DSH」可回到普通工作区。
 
@@ -32,7 +33,7 @@ Live meeting transcription, speaker labels, reply suggestions, and summaries in 
 使用 DeepSeek Harness 的 `dsh` 命令。公开预览版 0.8.0 建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。清单声明 DSH 范围 `>=0.2.1-rc.2 <0.3.0`，宿主升级后应按下文重新验证。插件包已包含构建产物。
 
 ```sh
-dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
 ```
 
 在 `mode/` 中运行 `node scripts/pack.mjs` 可在 `dist/` 生成本地安装包。Tauri 应用和 DSH Web 使用 `web` profile。安装时 pnpm 可能提示缺少由宿主提供的依赖。可从 DSH 的「插件」页停用或重新启用，宿主提示重启时按提示重启。卸载命令：

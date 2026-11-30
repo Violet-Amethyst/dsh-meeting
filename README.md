@@ -9,27 +9,58 @@
 </p>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-307552?style=flat" alt="MIT 许可证"></a>
+  <a href="https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0"><img src="https://img.shields.io/badge/Release-v0.8.0%20Preview-405da2?style=flat&amp;logo=github" alt="v0.8.0 公开预览版"></a>
+  <a href="#安装"><img src="https://img.shields.io/badge/DSH%20Web-0.2.2--rc.5-545f8d?style=flat" alt="已验证 DSH Web 0.2.2-rc.5"></a>
+</p>
+
+<p align="center">
   <a href="#安装"><strong>快速安装</strong></a> ·
-  <a href="#第一次开会">第一次开会</a> ·
+  <a href="#首次配置">首次配置</a> ·
   <a href="#功能预览">功能预览</a> ·
-  <a href="https://github.com/Violet-Amethyst/dsh-meeting/issues">问题反馈</a>
+  <a href="https://github.com/Violet-Amethyst/meeting-crew/issues">问题反馈</a>
 </p>
 
 ## 安装
 
-使用 DeepSeek Harness 的 `dsh` 命令，将 Meeting Crew 安装到 Web 配置。
+### 让 Agent 代装
 
-```sh
-dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+在 DeepSeek Harness 的普通对话中，把下方指令发给能够在 **Harness 所在电脑上运行终端命令** 的 Agent。只有聊天功能的 DeepSeek 网页可以提供安装指导，执行安装时请使用本机终端。如果还没给 Harness 接入模型，先完成 [DeepSeek API Key 配置](#2-在-harness-配置-deepseek-api-key)。
+
+```text
+请把 Meeting Crew 安装到当前 DeepSeek Harness 的 Web 配置。先运行 dsh --version 确认宿主版本。
+如果需要权限，请先提示我审批。使用以下命令安装：
+
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+
+安装后确认插件已加入 Web 配置，并告诉我如何重启 Harness、从侧边栏打开「会议模式」。
 ```
 
-重启当前 DSH 配置，从侧边栏打开「会议模式」。公开预览版建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[下载预览版与版本说明](https://github.com/Violet-Amethyst/dsh-meeting/releases/tag/v0.8.0)
+### 用终端安装
 
-## 第一次开会
+在运行 DeepSeek Harness 的电脑上执行。
 
-1. **配置服务。** 点「新建会议」，在「识别服务」选一家厂商。按界面指引开通服务，再填写自己的凭据并点「保存并启用」。
-2. **开始转写。** 勾选麦克风或系统音频，选一个识别服务支持的语言，再点「开始会议」。到「会议」看转写，到「协助」看回复建议。
-3. **回看和导出。** 结束会议后，到「总结」查看纪要。到「会议」下载 WAV 录音和 TXT 转写，或使用已配置的「校准服务」重新转写录音。
+```sh
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+```
+
+重启 DeepSeek Harness，从侧边栏打开「会议模式」。公开预览版建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[下载预览版与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0)
+
+## 首次配置
+
+### 1. 配置语音转写厂商
+
+在「会议模式」点「新建会议」，从右侧「识别服务」选一家厂商。按弹窗指引去厂商控制台获取凭据，回到同一个窗口填写并点「保存并启用」。下图以 xAI 为例。[各家需要的凭据](mode/README.md#云服务配置)
+
+![在会议控制中选择语音识别服务，再把厂商凭据填入语音服务设置弹窗](docs/assets/setup-speech.png)
+
+### 2. 在 Harness 配置 DeepSeek API Key
+
+在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建自己的 API Key。回到 DeepSeek Harness 的普通工作区，从左下角账户菜单进入「设置 → 模型」，在「DeepSeek（deepseek-official）」卡片填入密钥并保存。用 Harness 的普通对话发一条短消息确认模型可用。Meeting Crew 的「协助」和「总结」会使用 Harness 配置的模型。[Harness 官方配置说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)
+
+![在 DeepSeek Harness 的模型设置中填写并保存自己的 DeepSeek API Key](docs/assets/setup-deepseek.png)
+
+配置完成后，勾选麦克风或系统音频，选好语言，点「开始会议」。在「会议」看转写，在「协助」看回复建议，结束后到「总结」查看纪要。WAV 录音和 TXT 转写可以从「会议」下载。
 
 ## 功能预览
 
@@ -57,4 +88,4 @@ dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/rele
 
 `mode/` 是可安装插件，`packages/` 包含会议界面、转写适配、声纹和控制器源码。[插件文档](mode/README.md) · [便携安装设计](notes/2026-11-09-portable-install.md) · [MIT 许可证](LICENSE)
 
-反馈问题时，欢迎附上 DSH 版本、操作系统、语音厂商和复现步骤。可用虚构音频或转写演示。[GitHub Issues](https://github.com/Violet-Amethyst/dsh-meeting/issues)
+反馈问题时，欢迎附上 DSH 版本、操作系统、语音厂商和复现步骤。可用虚构音频或转写演示。[GitHub Issues](https://github.com/Violet-Amethyst/meeting-crew/issues)
