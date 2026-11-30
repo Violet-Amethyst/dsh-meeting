@@ -1,4 +1,4 @@
-# DSH Meeting · 会议模式
+# MinuteCue · 会议助手
 
 在 DeepSeek Harness 中实时转写会议、按说话人整理发言、查看回复建议，并生成会议纪要。
 
@@ -29,7 +29,7 @@ Live meeting transcription, speaker labels, reply suggestions, and summaries in 
 
 ## 安装与卸载
 
-使用 DeepSeek Harness 的 `dsh` 命令。当前插件版本为 0.8.0，首发验证宿主为 DSH Web `0.2.2-rc.5` 和 `0.2.3-alpha.3`。清单声明 DSH 范围 `>=0.2.1-rc.2 <0.3.0`，宿主升级后应按下文重新验证。插件包已包含构建产物。
+使用 DeepSeek Harness 的 `dsh` 命令。公开预览版 0.8.0 建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。清单声明 DSH 范围 `>=0.2.1-rc.2 <0.3.0`，宿主升级后应按下文重新验证。插件包已包含构建产物。
 
 ```sh
 dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz

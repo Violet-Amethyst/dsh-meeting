@@ -1,43 +1,60 @@
-# DSH Meeting · 会议模式
+<h1 align="center">
+  <img src="docs/assets/minutecue-cover.png" alt="MinuteCue · AI 会议助手，适用于 DeepSeek Harness">
+</h1>
 
-DSH Meeting 是面向 DeepSeek Harness 的社区会议插件。它实时转写会议、按说话人整理发言，在会中提供回复建议，并在会后生成纪要。
+<p align="center">
+  实时转写并区分说话人，会中向 AI 提问，会后查看纪要。
+  <br>
+  Live transcription, in-meeting AI assistance, and meeting summaries for DeepSeek Harness.
+</p>
 
-A DeepSeek Harness plugin for live meeting transcription, speaker labels, in-meeting reply suggestions, and meeting summaries.
-
-![DSH Meeting 会议界面，示例数据展示按说话人分色和带时间戳的转写](mode/assets/screenshots/meeting-transcript.png)
-
-*示例会议使用虚构内容。* [查看上下分屏](mode/assets/screenshots/meeting-split.png) · [查看会议纪要](mode/assets/screenshots/meeting-summary.png) · [查看语音服务配置](mode/assets/screenshots/provider-setup.png)
+<p align="center">
+  <a href="#安装"><strong>快速安装</strong></a> ·
+  <a href="#第一次开会">第一次开会</a> ·
+  <a href="#功能预览">功能预览</a> ·
+  <a href="https://github.com/Violet-Amethyst/dsh-meeting/issues">问题反馈</a>
+</p>
 
 ## 安装
 
-在 DeepSeek Harness 的 Web 配置中安装预构建包：
+使用 DeepSeek Harness 的 `dsh` 命令，将 MinuteCue 安装到 Web 配置。
 
 ```sh
 dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
 ```
 
-首次从命令行安装后，重新启动当前 DSH 配置，从侧边栏打开「会议模式」。首发预览请使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[安装包和版本说明](https://github.com/Violet-Amethyst/dsh-meeting/releases/tag/v0.8.0)
+重启当前 DSH 配置，从侧边栏打开「会议模式」。公开预览版建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[下载预览版与版本说明](https://github.com/Violet-Amethyst/dsh-meeting/releases/tag/v0.8.0)
 
 ## 第一次开会
 
-1. 点「新建会议」。在右侧「识别服务」选择厂商，通过界面提供的链接开通服务。回到会议模式，填写厂商凭据并点击「保存并启用」。
-2. 勾选麦克风，选择当前识别服务支持的语言。系统音频可按设备和浏览器的共享能力开启。
-3. 点「开始会议」，说几句后到「会议」页查看转写。有需要时打开「协助」查看回复建议。
-4. 结束会议后，在「总结」查看自动生成的纪要。有转写但尚未生成纪要的旧会议可点「生成总结」。在「会议」页可以下载 WAV 录音和 TXT 转写，也可用配置好的「校准服务」重新转写。
+1. **配置服务。** 点「新建会议」，在「识别服务」选一家厂商。按界面指引开通服务，再填写自己的凭据并点「保存并启用」。
+2. **开始转写。** 勾选麦克风或系统音频，选一个识别服务支持的语言，再点「开始会议」。到「会议」看转写，到「协助」看回复建议。
+3. **回看和导出。** 结束会议后，到「总结」查看纪要。到「会议」下载 WAV 录音和 TXT 转写，或使用已配置的「校准服务」重新转写录音。
 
-点击「上下分屏」可以一边读转写，一边与 AI 对话。拖动中间的分隔条可调整高度，双击恢复等分。
+## 功能预览
 
-识别与校准可分别选择服务商。插件提供 xAI、AssemblyAI、网易有道智云、阿里云百炼、腾讯云和火山引擎豆包语音的配置入口。各家所需的凭据和开通项目见 [云服务配置](mode/README.md#云服务配置)。
+<p align="center">
+  <a href="mode/assets/screenshots/meeting-split.png"><img src="mode/assets/screenshots/meeting-split.png" width="48%" alt="上屏显示按说话人分色的会议转写，下屏可向 AI 提问"></a>
+  <a href="mode/assets/screenshots/meeting-summary.png"><img src="mode/assets/screenshots/meeting-summary.png" width="48%" alt="会议纪要显示主要讨论内容和待办事项"></a>
+  <br>
+  <a href="mode/assets/screenshots/meeting-split.png">上下分屏</a> ·
+  <a href="mode/assets/screenshots/meeting-summary.png">会议纪要</a> ·
+  <a href="mode/assets/screenshots/meeting-transcript.png">完整转写界面</a> ·
+  <a href="mode/assets/screenshots/provider-setup.png">语音服务配置</a>
+  <br>
+  <sub>截图使用虚构会议内容。</sub>
+</p>
 
-## 词典与用量
+- **分屏协助。** 一边读转写，一边与 AI 对话。拖动中间的分隔条可调整高度，双击恢复等分。
+- **识别与校准。** 两项服务可分别选择。插件提供 xAI、AssemblyAI、网易有道智云、阿里云百炼、腾讯云和火山引擎豆包语音的配置入口。[云服务配置](mode/README.md#云服务配置)
+- **词典与用量。** 已确认的术语可供支持词汇提示的服务使用。「轨迹」和「会议控制」显示单场与累计用量，费用按公开费率估算。
 
-- 「词典」在多场会议间共享。已确认的公司名、缩写或术语可供支持词汇提示的语音服务使用。
-- 「轨迹」和「会议控制」显示单场和累计用量。费用按公开费率估算，实际金额以服务商账单为准。
+## 数据与凭据
 
-音频发送到所选语音服务。使用协助或生成纪要时，相关文本发送到所选模型服务。密钥通过「管理 API Key」录入并保存到 DSH 凭据库。
+会议转写和录音保存在本地。音频会发送到所选语音服务，使用协助或生成纪要时，相关文本会发送到所选模型服务。API Key 保存在 DSH 凭据库。
 
 ## 开发与部署
 
-`mode/` 是可安装插件，`packages/` 包含会议界面、转写适配、声纹和控制器源码。开发安装、卸载、构建和可选共享后台见 [插件文档](mode/README.md)，架构见 [便携安装设计](notes/2026-11-09-portable-install.md)。
+`mode/` 是可安装插件，`packages/` 包含会议界面、转写适配、声纹和控制器源码。[插件文档](mode/README.md) · [便携安装设计](notes/2026-11-09-portable-install.md) · [MIT 许可证](LICENSE)
 
-欢迎提交复现步骤、宿主版本、操作系统和语音厂商。可用虚构音频或转写演示问题。[GitHub Issues](https://github.com/Violet-Amethyst/dsh-meeting/issues)
+反馈问题时，欢迎附上 DSH 版本、操作系统、语音厂商和复现步骤。可用虚构音频或转写演示。[GitHub Issues](https://github.com/Violet-Amethyst/dsh-meeting/issues)
