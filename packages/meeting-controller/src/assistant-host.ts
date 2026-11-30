@@ -7,9 +7,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { RemoteStreamFollower } from '../../../support/stream-follower.ts'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { AssistantRuntime, type AssistantPolicy } from './assistant-runtime.ts'
-import { assistantModel, conversationModel, type AssistantLlmPolicy } from './assistant-llm.ts'
+import { assistantModel, conversationModel, instantFlashModel, type AssistantLlmPolicy } from './assistant-llm.ts'
 import { assistantProjection } from './assistant-projection.ts'
 import type { AssistantModelSelection, AssistantProjectionState, AssistantSnapshot } from './assistant-data.ts'
+import type { MeetingId } from './types.ts'
 
 /** Configured inference, source and output bounds. */
 export interface AssistantHostPolicy extends AssistantPolicy, AssistantLlmPolicy {
@@ -26,7 +27,8 @@ interface Owner {
   state: AssistantSnapshot
   followers: Set<RemoteStreamFollower<AssistantSnapshot>>
   agent: Agent
-  active: number
+  activeViewers: number
+  meetingId?: MeetingId
   disposed: boolean
   closing?: Promise<void>
 }
@@ -35,6 +37,7 @@ interface Owner {
 export class AssistantHost {
   private readonly owners = new Map<string, Owner>()
   private defaultModel: () => AssistantModelSelection | undefined = () => undefined
+  private flashLookup: Promise<AssistantModelSelection> | undefined
   constructor(private readonly ctx: Context, private readonly policy: AssistantHostPolicy) {
     ctx.sessionProjections.register(assistantProjection(policy.maxSourceChars, policy.maxAnswers))
     ctx.inject(['settings'], (scope) => {
@@ -52,7 +55,7 @@ export class AssistantHost {
     ctx.on('session/event', (session, event) => {
       const owner = this.owners.get(session.id)
       if (!owner || owner.disposed) return
-      if (event.type === 'model/selection' || event.type === 'request/header') this.publishModel(owner)
+      if (owner.state.mode === 'observe' && (event.type === 'model/selection' || event.type === 'request/header')) this.publishModel(owner)
       if (['user/message', 'assistant/message', 'tool/result'].includes(event.type)) queueMicrotask(() => {
         if (owner.disposed) return
         const context = ctx.sessionProjections.stateOf(session, 'meetingAssistant')
@@ -60,7 +63,9 @@ export class AssistantHost {
         for (const follower of owner.followers) follower.push(owner.state)
       })
       if (event.type === 'meeting/segment') owner.runtime.accept({ ...event.data, seq: event.seq })
-      if (event.type === 'turn/end' && owner.followers.size > 0 && owner.state.mode === 'observe') owner.runtime.refreshNote()
+      if (event.type === 'turn/end' && (owner.meetingId !== undefined || owner.followers.size > 0) && owner.state.mode === 'observe') {
+        owner.runtime.refreshNote()
+      }
     })
     ctx.effect(() => async () => { await Promise.all([...this.owners.values()].map(owner => this.close(owner))); this.owners.clear() }, 'meeting-assistant.owners')
   }
@@ -72,25 +77,50 @@ export class AssistantHost {
    */
   runtime(agent: Agent): AssistantRuntime { return this.owner(agent).runtime }
 
+  /** Give the active meeting its own inference lifetime, independent of any viewer. */
+  beginMeeting(agent: Agent, meetingId: MeetingId): void {
+    const owner = this.owner(agent)
+    owner.runtime.beginMeeting(meetingId)
+    owner.meetingId = meetingId
+    owner.runtime.setActive(true)
+  }
+
+  /** Settle the last speech and release the meeting's inference lifetime. */
+  async finishMeeting(agent: Agent, meetingId: MeetingId): Promise<void> {
+    const owner = this.owners.get(agent.id)
+    if (!owner || owner.disposed || owner.meetingId !== meetingId) return
+    try {
+      await owner.runtime.finishMeeting(meetingId)
+    } finally {
+      if (!owner.disposed && owner.meetingId === meetingId) {
+        delete owner.meetingId
+        owner.runtime.setActive(owner.activeViewers > 0)
+      }
+    }
+  }
+
   /**
    * Attach a viewer without acquiring recording ownership.
    * @param agent - Session owner.
-   * @param active - permits inference while the stream lives.
+   * @param active - permits assistance outside a recording while the stream lives.
    * @param signal - carrier cancellation.
    * @returns complete private snapshots.
    */
   follow(agent: Agent, active: boolean, signal: AbortSignal): AsyncIterable<AssistantSnapshot> {
     const owner = this.owner(agent)
-    const follower = new RemoteStreamFollower<AssistantSnapshot>(this.policy.maxBufferedBytes, 'Assistant follower is slow; reconnect')
-    owner.followers.add(follower)
-    if (active) { owner.active++; owner.runtime.setActive(true) }
-    follower.push(owner.state)
+    const maxBufferedBytes = this.policy.maxBufferedBytes
     return { async *[Symbol.asyncIterator]() {
+      if (signal.aborted || owner.disposed) return
+      const follower = new RemoteStreamFollower<AssistantSnapshot>(maxBufferedBytes, 'Assistant follower is slow; reconnect')
+      owner.followers.add(follower)
+      if (active) { owner.activeViewers++; owner.runtime.setActive(true) }
+      follower.push(owner.state)
       try { yield* follower.read(signal) }
       finally {
         owner.followers.delete(follower)
-        if (active && !owner.disposed && --owner.active === 0) owner.runtime.setActive(false)
-        // Closing a viewer never ends audio capture.
+        if (active && !owner.disposed && --owner.activeViewers === 0 && owner.meetingId === undefined) {
+          owner.runtime.setActive(false)
+        }
       }
     } }
   }
@@ -105,16 +135,18 @@ export class AssistantHost {
     }
     const initial = read()
     const runId = randomUUID()
+    const defaultModel = this.modelForDisplay(agent, initial.mode)
     const owner: Owner = {
       runtime: undefined as unknown as AssistantRuntime,
       state: { note: initial.note, mode: initial.mode, answers: initial.answers, error: null, model: initial.model ?? null,
         contextSources: initial.evidence?.length ?? 0,
         replyPreferences: initial.replyPreferences,
-        defaultModel: this.defaultModel() ?? conversationModel(this.ctx, agent) },
+        ...defaultModel === undefined ? {} : { defaultModel } },
       agent,
-      followers: new Set(), active: 0, disposed: false,
+      followers: new Set(), activeViewers: 0, disposed: false,
     }
-    const model = assistantModel(this.ctx, agent, read, this.policy, () => this.defaultModel())
+    const model = assistantModel(this.ctx, agent, read, this.policy, mode =>
+      this.defaultModel() ?? (mode === 'instant' ? this.resolveFlash(owner) : undefined))
     owner.runtime = new AssistantRuntime(initial.note, this.policy, model, (update) => {
       if (owner.disposed) return
       if (update.type === 'note') {
@@ -123,6 +155,8 @@ export class AssistantHost {
       } else if (update.type === 'mode') {
         agent.session.append('meeting-assistant/mode', { mode: update.mode, noteVersion: update.noteVersion })
         owner.state = { ...owner.state, mode: update.mode }
+        this.publishModel(owner)
+        return
       } else if (update.type === 'answer') {
         const id = `${runId}:${update.generation}`
         const existing = owner.state.answers.find(answer => answer.id === id)
@@ -139,6 +173,9 @@ export class AssistantHost {
       for (const follower of owner.followers) follower.push(owner.state)
     }, initial.mode)
     this.owners.set(agent.id, owner)
+    if (initial.mode === 'instant' && defaultModel === undefined && !initial.model) {
+      void this.resolveFlash(owner).catch(() => {})
+    }
     agent.ctx.effect(() => async () => { await this.close(owner); this.owners.delete(agent.id) }, 'meeting-assistant.session')
     return owner
   }
@@ -165,8 +202,34 @@ export class AssistantHost {
   }
 
   private publishModel(owner: Owner): void {
-    owner.state = { ...owner.state, defaultModel: this.defaultModel() ?? conversationModel(this.ctx, owner.agent) }
+    const defaultModel = this.modelForDisplay(owner.agent, owner.state.mode)
+    this.publishDefault(owner, defaultModel)
+    if (owner.state.mode === 'instant' && defaultModel === undefined && !owner.state.model) {
+      void this.resolveFlash(owner).catch(() => {})
+    }
+  }
+
+  private publishDefault(owner: Owner, defaultModel: AssistantModelSelection | undefined): void {
+    const { defaultModel: _previous, ...state } = owner.state
+    owner.state = { ...state, ...defaultModel === undefined ? {} : { defaultModel } }
     for (const follower of owner.followers) follower.push(owner.state)
+  }
+
+  private modelForDisplay(agent: Agent, mode: AssistantSnapshot['mode']): AssistantModelSelection | undefined {
+    try { return this.defaultModel() ?? (mode === 'observe' ? conversationModel(this.ctx, agent) : undefined) }
+    catch { return undefined /* Inference surfaces routing errors when a model is needed. */ }
+  }
+
+  private async resolveFlash(owner: Owner): Promise<AssistantModelSelection> {
+    const route = await (this.flashLookup ??= instantFlashModel(this.ctx).finally(() => { this.flashLookup = undefined }))
+    const configured = this.defaultModel()
+    if (!owner.disposed && owner.state.mode === 'instant' && configured === undefined) {
+      const shown = owner.state.defaultModel
+      if (shown?.provider !== route.provider || shown.model !== route.model || shown.reasoningEffort !== route.reasoningEffort) {
+        this.publishDefault(owner, route)
+      }
+    }
+    return configured ?? route
   }
 
   private close(owner: Owner): Promise<void> {

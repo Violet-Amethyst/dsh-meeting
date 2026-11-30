@@ -1,5 +1,5 @@
 /** Types the meeting view publishes: the durable transcript snapshot and its Session hooks. */
-import type { MeetingId, MeetingSource } from '@deepseek-ai/dsh-api-meeting-controller/types'
+import type { MeetingId, MeetingSource, MeetingSummary } from '../../../meeting-controller/src/types.ts'
 import type { ConversationViewNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
 /** One final segment folded from `meeting/segment`. */
@@ -10,6 +10,13 @@ export interface MeetingTranscriptSegment {
   readonly text: string
   readonly startMs: number
   readonly endMs: number
+}
+
+/** Display grouping over the original segments of one speaker. */
+export interface TranscriptGroup {
+  readonly segments: readonly [MeetingTranscriptSegment, ...MeetingTranscriptSegment[]]
+  readonly endMs: number
+  readonly text: string
 }
 
 /** Where a stopped meeting's whole-recording re-transcription stands. */
@@ -48,6 +55,8 @@ export interface MeetingTranscript {
   readonly refinement?: MeetingRefinement
   /** Absent until a correction pass finishes. */
   readonly correction?: MeetingCorrection
+  readonly summary?: MeetingSummary
+  readonly deleted?: boolean
   readonly segments: readonly MeetingTranscriptSegment[]
 }
 

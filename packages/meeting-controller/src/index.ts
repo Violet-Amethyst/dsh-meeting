@@ -5,15 +5,16 @@
  * @module @deepseek-ai/dsh-api-meeting-controller
  */
 import { createReadStream } from 'node:fs'
-import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { RemoteStreamFollower } from '../../../support/stream-follower.ts'
-import type { AsrProvider, AsrProviderId, AsrSegment, AsrStream } from '@deepseek-ai/dsh-asr'
+import type { AsrFileRequest, AsrOpenRequest, AsrProvider, AsrProviderId, AsrSegment, AsrStream } from '@deepseek-ai/dsh-asr'
 import type {} from '@deepseek-ai/dsh-asr'
+import { AUTOMATIC_SPEECH_LANGUAGE, BASIC_SPEECH_LANGUAGES, chooseSpeechLanguage, isSpeechLanguage } from '../../asr/asr/src/languages.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -21,8 +22,8 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-voiceprint'
 import type {} from '@deepseek-ai/dsh-storage-domain'
-import type { VoiceEmbedding, VoiceprintProvider, VoiceprintProviderId } from '@deepseek-ai/dsh-voiceprint'
-import { VOICEPRINT_SELF_KEY, voiceprintDomainSpec } from '@deepseek-ai/dsh-voiceprint'
+import type { VoiceprintProviderId } from '@deepseek-ai/dsh-voiceprint'
+import { VOICEPRINT_SAMPLE_KEYS, voiceprintDomainSpec } from '@deepseek-ai/dsh-voiceprint'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -30,15 +31,19 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { AudioUplink, MEETING_AUDIO_PATH, type AudioSink, type AudioUplinkAddress } from './audio-uplink.ts'
 import { meetingProjection, renderTranscript } from './projection.ts'
 import { AssistantHost, type AssistantHostPolicy } from './assistant-host.ts'
-import { MicVerification } from './mic-verification.ts'
+import { DEFAULT_SPEECH_MERGE_GAP_MS } from './speech-turns.ts'
+import { MicVerification, type MicVoiceProfiles } from './mic-verification.ts'
 import { VocabularyStore, correctStretch, newCorrectionState, splitStretch, type CorrectionPolicy, type CorrectionState } from './correction-runner.ts'
 import type { CorrectionSegment } from './correction.ts'
+import { summarizeMeeting } from './meeting-summary.ts'
 import { MeetingTrash } from './meeting-trash.ts'
+import { MeetingUsage, installMeetingUsage } from './usage.ts'
+import type { MeetingUsageReport } from './usage-types.ts'
 import { BYTES_PER_MS, MeetingRecorder, RecordingStore, WAV_HEADER_BYTES, extractWindow, isSafeSegment, mixRecording, parseByteRange } from './recorder.ts'
 import type { AssistantModelSelection, AssistantSnapshot } from './assistant-data.ts'
 import type {
   EnrollVoiceRequest, MeetingEnvironment, MeetingFrame, MeetingId, MeetingInfo, MeetingPartial, MeetingRecordingInfo, MeetingSource,
-  MeetingRefineRequest, MeetingSources, MeetingStartRequest, MeetingVocabularySaveRequest, MeetingVocabularyTerm,
+  MeetingRefineRequest, MeetingSources, MeetingStartRequest, MeetingSummary, MeetingVocabularySaveRequest, MeetingVocabularyTerm, VoiceprintStatus,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -147,11 +152,12 @@ export function windowSpeakers(
   return result
 }
 
-/** Languages a meeting can transcribe; the provider is told the language instead of detecting it. */
-const SUPPORTED_LANGUAGES: readonly string[] = ['en', 'zh']
-
 /** Language used when a request names none. */
 const FALLBACK_LANGUAGE = 'en'
+
+function languageHint(language: string | undefined): { language?: string } {
+  return language === undefined || language === AUTOMATIC_SPEECH_LANGUAGE ? {} : { language }
+}
 
 interface Channel {
   readonly source: MeetingSource
@@ -172,7 +178,7 @@ interface LiveMeeting {
   /** Timeline position up to which refined windows have replaced the live transcript. */
   refinedUntilMs: number
   /** Browser-chosen re-transcription provider for this meeting's windows and its automatic refine at stop. */
-  readonly refineProvider?: string
+  readonly refineProvider?: string | null
   /** Final segments as the live stream delivered them, the alternative a correction pass compares against. */
   readonly liveSegments: CorrectionSegment[]
   /** Correction progress carried between passes. */
@@ -197,6 +203,8 @@ interface OwnedSession {
   cleanup?: Promise<void>
   /** Settles when the running whole-recording re-transcription finishes; one runs at a time. */
   refining?: Promise<void>
+  summaries?: Map<MeetingId, Promise<void>>
+  deletingRecordings?: Set<MeetingId>
   starting?: { readonly abort: AbortController; readonly done: Promise<void> } | undefined
 }
 
@@ -208,9 +216,9 @@ export class MeetingController extends TypertRemoteService {
   static inject = ['asr', 'sessionProjections', 'typert']
   static Config: z<Config> = z.object({
     assistant: z.object({
-      mergeGapMs: z.number().min(0).default(1000), maxTurnMs: z.number().min(1).default(30000),
-      maxTurnChars: z.number().min(1).default(6000), recentTurns: z.number().step(1).min(1).default(8),
-      observeIntervalMs: z.number().min(1000).default(300000), trackDelayMs: z.number().min(0).default(250),
+      mergeGapMs: z.number().min(0).default(DEFAULT_SPEECH_MERGE_GAP_MS), maxTurnMs: z.number().min(1).default(30000),
+      maxTurnChars: z.number().min(1).default(6000), recentTurns: z.number().step(1).min(1).default(12),
+      observeIntervalMs: z.number().min(1000).default(300000), trackDelayMs: z.number().min(0).default(500),
       maxAnswerChars: z.number().min(1).default(20000), requestTimeoutMs: z.number().min(1).default(30000),
       maxInputChars: z.number().min(1).default(100000), maxOutputTokens: z.number().min(1).default(1800),
       maxOutputChars: z.number().min(1).default(20000), maxSourceChars: z.number().min(1).default(40000),
@@ -219,8 +227,8 @@ export class MeetingController extends TypertRemoteService {
       answerReasoningEffort: assistantEffort.default('off'),
       maxAnswers: z.number().step(1).min(1).default(100), maxBufferedBytes: z.number().min(1024).default(2000000),
     }).default({
-      mergeGapMs: 1000, maxTurnMs: 30000, maxTurnChars: 6000, recentTurns: 8,
-      observeIntervalMs: 300000, trackDelayMs: 250, maxAnswerChars: 20000, requestTimeoutMs: 30000,
+      mergeGapMs: DEFAULT_SPEECH_MERGE_GAP_MS, maxTurnMs: 30000, maxTurnChars: 6000, recentTurns: 12,
+      observeIntervalMs: 300000, trackDelayMs: 500, maxAnswerChars: 20000, requestTimeoutMs: 30000,
       maxInputChars: 100000, maxOutputTokens: 1800, maxOutputChars: 20000, maxTechnicalOutputTokens: 4000,
       trackReasoningEffort: 'off', escalationReasoningEffort: 'high', answerReasoningEffort: 'off',
       maxSourceChars: 40000, maxAnswers: 100, maxBufferedBytes: 2000000,
@@ -271,6 +279,7 @@ export class MeetingController extends TypertRemoteService {
   private readonly trash: MeetingTrash
   /** Durable vocabulary shared by every Session. */
   private readonly vocabulary: VocabularyStore
+  private readonly usage: MeetingUsage
 
   /**
    * @param ctx - Host context carrying the ASR registry, projections, and typed Remote.
@@ -278,11 +287,14 @@ export class MeetingController extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'meetingController', { namespace: 'meeting' })
-    if (config.defaultLanguage !== undefined && !SUPPORTED_LANGUAGES.includes(config.defaultLanguage)) {
-      throw new Error(`meeting-controller: defaultLanguage "${config.defaultLanguage}" must be one of ${SUPPORTED_LANGUAGES.join(', ')}`)
+    if (config.defaultLanguage !== undefined && !isSpeechLanguage(config.defaultLanguage)) {
+      throw new Error(`meeting-controller: invalid defaultLanguage "${config.defaultLanguage}"`)
     }
     ctx.sessionProjections.register(meetingProjection)
     this.recordingStore = new RecordingStore(config.meetingsRoot ?? join(resolveDshHome(), 'meetings'))
+    this.usage = new MeetingUsage(this.recordingStore.root, error => ctx.logger.warn(`Could not save meeting usage: ${String(error)}`))
+    installMeetingUsage(ctx, this.recordingStore.root, this.usage,
+      session => (ctx.sessionProjections.stateOf(session, 'meeting')?.meetings.length ?? 0) > 0)
     this.trash = new MeetingTrash(this.recordingStore.root, config.sessionsRoot ?? join(resolveDshHome(), 'sessions'), config.trashRetentionDays * 86_400_000)
     void this.trash.sweep(id => this.ctx.get('agents')?.get(id as SessionId) !== undefined, Date.now(), message => ctx.logger.warn(message))
       .catch((error: unknown) => { ctx.logger.warn(`meeting trash sweep failed: ${String(error)}`) })
@@ -329,18 +341,61 @@ export class MeetingController extends TypertRemoteService {
       await Promise.all([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))
       await this.voiceprintDomainOpen?.then(domain => domain.close(), () => {})
       await this.vocabulary.close().catch(() => undefined)
+      await this.usage.flush()
     }, 'meeting-controller.meetings')
   }
 
+  /** Usage for the selected meeting workspace and for all recorded meeting calls. */
+  @Remote
+  meetingUsage(sessionId: string | null): Promise<MeetingUsageReport> {
+    return this.usage.report(sessionId)
+  }
+
+  private async openMeteredStream(agent: Agent, provider: AsrProvider, request: AsrOpenRequest): Promise<AsrStream> {
+    const stream = await provider.open(request)
+    const connectedAt = performance.now()
+    let audioMs = 0
+    const finish = this.usage.speech(agent.id, 'recognition', provider.id,
+      () => provider.id === 'assemblyai' ? performance.now() - connectedAt : audioMs,
+      request.diarize, Boolean(request.vocabulary?.length))
+    return {
+      write(pcm16) { stream.write(pcm16); audioMs += pcm16.byteLength / BYTES_PER_MS },
+      end: () => stream.end(),
+      segments: {
+        async *[Symbol.asyncIterator]() {
+          try { yield* stream.segments }
+          finally { finish() }
+        },
+      },
+      ...stream.updateVocabulary ? { updateVocabulary: (terms: readonly string[]) => stream.updateVocabulary!(terms) } : {},
+    }
+  }
+
+  private async transcribeMeteredFile(agent: Agent, provider: AsrProvider, request: AsrFileRequest): Promise<readonly AsrSegment[]> {
+    const transcribe = provider.transcribeFile
+    if (transcribe === undefined) throw new Error('The provider cannot transcribe recordings')
+    const file = await stat(request.path).catch(() => undefined)
+    const audioMs = file === undefined || file.size < WAV_HEADER_BYTES ? undefined : (file.size - WAV_HEADER_BYTES) / BYTES_PER_MS
+    const finish = this.usage.speech(agent.id, 'refine', provider.id, () => audioMs, request.diarize, Boolean(request.vocabulary?.length))
+    let accepted = false
+    try {
+      const segments = await transcribe.call(provider, request)
+      accepted = true
+      return segments
+    } finally { finish(accepted) }
+  }
+
   /**
-   * Enroll (or re-enroll) the harness user's voice for mic-channel verification, replacing any
-   * previously enrolled voice.
+   * Enroll the user's reference voice, replacing only the selected sample.
    * @param request - the voiceprint provider id and a reference clip as base64 PCM16.
    * @throws a `meeting/voice-not-enrolled` RemoteError when the voiceprint seam is not mounted or
    * `request.providerId` is not registered on it.
    */
   @Remote
   async enrollVoice(request: EnrollVoiceRequest): Promise<void> {
+    if (request.language !== undefined && request.language !== 'zh' && request.language !== 'en') {
+      throw new Error('Voiceprint sample language must be en or zh')
+    }
     const voiceprint = this.ctx.get('voiceprint')
     if (voiceprint === undefined) {
       throw new RemoteError('meeting/voice-not-enrolled', 'Local speaker verification is not configured on this deployment', {})
@@ -353,8 +408,11 @@ export class MeetingController extends TypertRemoteService {
     }
     const pcm16 = Uint8Array.from(Buffer.from(request.clip, 'base64'))
     const embedding = await provider.enroll({ pcm16, sampleRate: 16000 })
+    if (embedding.length === 0 || !embedding.every(Number.isFinite)) throw new Error('The recording did not produce a valid voiceprint')
     const domain = await this.openVoiceprintDomain()
-    await domain.table('profile').put(VOICEPRINT_SELF_KEY, { providerId: provider.id, embedding: [...embedding], enrolledAt: new Date().toISOString() })
+    await domain.table('profile').put(VOICEPRINT_SAMPLE_KEYS[request.language ?? 'legacy'], {
+      providerId: provider.id, embedding: [...embedding], enrolledAt: new Date().toISOString(),
+    })
   }
 
   /**
@@ -364,11 +422,23 @@ export class MeetingController extends TypertRemoteService {
    */
   @Remote
   async voiceEnrolled(): Promise<boolean> {
+    const status = await this.voiceprintStatus()
+    return status.legacy || status.zh || status.en
+  }
+
+  /** Report which reference samples are saved without returning the embeddings. */
+  @Remote
+  async voiceprintStatus(): Promise<VoiceprintStatus> {
     try {
       const domain = await this.openVoiceprintDomain()
-      return domain.table('profile').get(VOICEPRINT_SELF_KEY) !== undefined
+      const profiles = domain.table('profile')
+      return {
+        legacy: profiles.get(VOICEPRINT_SAMPLE_KEYS.legacy) !== undefined,
+        zh: profiles.get(VOICEPRINT_SAMPLE_KEYS.zh) !== undefined,
+        en: profiles.get(VOICEPRINT_SAMPLE_KEYS.en) !== undefined,
+      }
     } catch {
-      return false
+      return { legacy: false, zh: false, en: false }
     }
   }
 
@@ -399,6 +469,74 @@ export class MeetingController extends TypertRemoteService {
     })
   }
 
+  /** Remove one stopped recording from the session without deleting its other recordings. */
+  @Remote
+  async deleteRecording(agent: Agent, meetingId: MeetingId): Promise<void> {
+    const owner = this.owner(agent)
+    const record = this.ctx.sessionProjections.stateOf(agent.session, 'meeting')?.meetings.find(meeting => meeting.meetingId === meetingId)
+    if (record === undefined || record.stoppedAt === undefined || owner.refining || owner.summaries?.has(meetingId)
+      || owner.meeting?.info.id === meetingId && (owner.meeting.info.phase !== 'stopped' || owner.meeting.correction.job)) {
+      throw new RemoteError('meeting/unavailable', 'The recording is unavailable or still processing', {})
+    }
+    const deleting = owner.deletingRecordings ??= new Set()
+    if (deleting.has(meetingId)) throw new Error('Recording deletion is already in progress')
+    deleting.add(meetingId)
+    try {
+      const recording = await this.recordingStore.find(agent.id, meetingId)
+      const recycle = recording === undefined ? undefined : join(dirname(recording.path), '.trash')
+      const backup = recycle === undefined || recording === undefined ? undefined : join(recycle, recording.fileName)
+      if (recording && recycle && backup) {
+        await mkdir(recycle, { recursive: true })
+        await rename(recording.path, backup)
+      }
+      try { agent.session.append('meeting/deleted', { meetingId }) }
+      catch (error) {
+        if (recording && backup) await rename(backup, recording.path)
+        throw error
+      }
+    } finally { deleting.delete(meetingId) }
+  }
+
+  /** Request minutes for a finished recording, including meetings saved before this feature. */
+  @Remote
+  generateMeetingSummary(agent: Agent, meetingId: MeetingId): void {
+    const owner = this.owner(agent)
+    if (!this.startSummary(owner, meetingId, owner.refining)) {
+      throw new RemoteError('meeting/unavailable', 'A finished recording with a transcript is required', {})
+    }
+  }
+
+  private startSummary(owner: OwnedSession, meetingId: MeetingId, preparation?: Promise<unknown>): boolean {
+    const { agent } = owner
+    const read = () => this.ctx.sessionProjections.stateOf(agent.session, 'meeting')?.meetings.find(meeting => meeting.meetingId === meetingId)
+    const record = read()
+    if (this.lifetime.signal.aborted || owner.cleanup || owner.deletingRecordings?.has(meetingId) || record?.stoppedAt === undefined
+      || (!preparation && !record.segments.some(segment => segment.text.trim()))) return false
+    const summaries = owner.summaries ??= new Map()
+    if (summaries.has(meetingId)) return true
+    const publish = (summary: MeetingSummary) => agent.session.append('meeting/summary', { meetingId, summary })
+    publish({ status: 'pending' })
+    const work = (async () => {
+      await preparation?.catch(() => undefined)
+      if (this.lifetime.signal.aborted) return
+      const current = read()
+      if (!current) return
+      if (!current.segments.some(segment => segment.text.trim())) {
+        publish({ status: 'failed', error: 'The recording has no transcript' })
+        return
+      }
+      try {
+        const text = await summarizeMeeting(this.ctx, agent, current, this.config.correction, this.lifetime.signal)
+        if (!this.lifetime.signal.aborted) publish({ status: 'complete', text })
+      } catch (error) {
+        if (!this.lifetime.signal.aborted) publish({ status: 'failed', error: error instanceof Error ? error.message : String(error) })
+      }
+    })().finally(() => summaries.delete(meetingId))
+    summaries.set(meetingId, work)
+    void work.catch((error: unknown) => this.ctx.logger.warn('Meeting summary could not be saved', error))
+    return true
+  }
+
   /**
    * Describe the providers a browser can pick and the deployment defaults.
    * @returns registered providers and defaults; the default provider may be absent from the list when misconfigured.
@@ -416,7 +554,7 @@ export class MeetingController extends TypertRemoteService {
   }
 
   /**
-   * List the meeting vocabulary for the panel.
+   * List the vocabulary shared by all meeting Sessions.
    * @returns every stored term, newest change first.
    */
   @Remote
@@ -479,7 +617,7 @@ export class MeetingController extends TypertRemoteService {
   /**
    * Follow shared background and private answers without starting audio capture.
    * @param agent - Session owner.
-   * @param active - permits automatic inference while following.
+   * @param active - permits assistance outside a recording while following.
    * @param signal - viewer lifetime.
    * @returns shared Note and private answer snapshots.
    */
@@ -541,11 +679,13 @@ export class MeetingController extends TypertRemoteService {
     if (!question || question.length > 4000) throw new Error('Test question must contain 1–4000 characters')
     const live = this.owners.get(agent.id)?.meeting
     if (live && live.info.phase !== 'stopped') throw new Error('End the audio meeting before running a text test')
-    this.assistant.runtime(agent).setMode('instant')
     const meetingId = randomUUID() as MeetingId
+    this.assistant.beginMeeting(agent, meetingId)
+    this.assistant.runtime(agent).setMode('instant')
     agent.session.append('meeting/start', { meetingId, provider: 'text-test' as AsrProviderId, providerLabel: '文字测试', sources: { mic: false, others: false } })
     agent.session.append('meeting/segment', { meetingId, source: 'others', speaker: 'S2', text: question, startMs: 0, endMs: 1 })
     agent.session.append('meeting/stop', { meetingId, reason: 'user', segments: 1 })
+    this.finishAssistantMeeting(agent, meetingId)
   }
 
   /**
@@ -567,8 +707,6 @@ export class MeetingController extends TypertRemoteService {
       throw new RemoteError('meeting/active', 'This Session is already recording a meeting', { meetingId: live.info.id })
     }
     if (!request.sources.mic && !request.sources.others) throw new Error('A meeting needs at least one audio source')
-    const language = request.language ?? this.config.defaultLanguage ?? FALLBACK_LANGUAGE
-    if (!SUPPORTED_LANGUAGES.includes(language)) throw new Error(`Meeting language must be one of ${SUPPORTED_LANGUAGES.join(', ')}`)
     const providerId = request.provider as AsrProviderId
     let provider
     try {
@@ -576,11 +714,17 @@ export class MeetingController extends TypertRemoteService {
     } catch (error) {
       throw new RemoteError('meeting/provider-failed', error instanceof Error ? error.message : String(error), { provider: request.provider, source: 'mic' })
     }
+    const supported = provider.languages ?? BASIC_SPEECH_LANGUAGES
+    const language = request.language ?? chooseSpeechLanguage(supported, this.config.defaultLanguage, FALLBACK_LANGUAGE)
+    if (language === undefined || !supported.includes(language)) {
+      throw new RemoteError('meeting/provider-failed', `${provider.label} does not support the selected meeting language (${language ?? 'none'}).`,
+        { provider: request.provider, source: request.sources.mic ? 'mic' : 'others' })
+    }
     let micVerification: MicVerification | undefined
     if (request.sources.mic) {
       // Channel choice and headphones never establish identity. Only a usable enrolled profile can.
-      const voice = await this.resolveAvailableMicVoice()
-      if (voice !== undefined) micVerification = new MicVerification(voice.provider, voice.profile, this.config.micVerificationRetentionMs)
+      const profiles = await this.resolveAvailableMicVoice()
+      if (profiles !== undefined) micVerification = new MicVerification(profiles, this.config.micVerificationRetentionMs, language)
     }
     const abort = new AbortController()
     let finishStart!: () => void
@@ -600,8 +744,8 @@ export class MeetingController extends TypertRemoteService {
       let failure: { source: MeetingSource; error: unknown } | undefined
       await Promise.allSettled(sources.map(async (source) => {
         try {
-          const stream = await provider.open({
-            language, vocabulary,
+          const stream = await this.openMeteredStream(agent, provider, {
+            ...languageHint(language), vocabulary,
             diarize: source === 'others' || micVerification === undefined,
             signal: AbortSignal.any([abort.signal, this.lifetime.signal]),
           })
@@ -638,12 +782,13 @@ export class MeetingController extends TypertRemoteService {
         ...recordingsDir === undefined ? {} : { recorder: new MeetingRecorder(recordingsDir, id, event.time) },
       }
       owner.meeting = meeting
+      this.assistant?.beginMeeting(agent, id)
       if (vocabulary.length > 0) agent.session.append('meeting/vocabulary', { meetingId: id, terms: [...vocabulary] })
       if (this.config.correction.enabled) {
         meeting.correctionTimer = setInterval(() => { this.correctLive(owner, meeting, false) }, this.config.correction.intervalMs)
         meeting.correctionTimer.unref()
       }
-      if (meeting.recorder !== undefined && this.config.liveRefineIntervalMs > 0) {
+      if (meeting.recorder !== undefined && meeting.refineProvider !== null && this.config.liveRefineIntervalMs > 0) {
         meeting.windowTimer = setInterval(() => { this.refineWindow(owner, meeting) }, this.config.liveRefineIntervalMs)
         meeting.windowTimer.unref()
       }
@@ -691,16 +836,17 @@ export class MeetingController extends TypertRemoteService {
   @Remote
   async refineMeeting(agent: Agent, request: string | MeetingRefineRequest): Promise<void> {
     const { meetingId, provider: chosen } = typeof request === 'string' ? { meetingId: request, provider: undefined } : request
+    const owner = this.owner(agent)
     const record = this.ctx.sessionProjections.stateOf(agent.session, 'meeting')?.meetings.find(meeting => meeting.meetingId === meetingId)
-    const live = this.owners.get(agent.id)?.meeting
+    const live = owner.meeting
     const recording = record === undefined || record.stoppedAt === undefined || live?.info.id === record.meetingId && live.info.phase !== 'stopped'
       ? undefined : await this.recordingStore.find(agent.id, record.meetingId)
-    if (record === undefined || recording === undefined) {
+    if (record === undefined || recording === undefined || owner.deletingRecordings?.has(record.meetingId)
+      || !this.ctx.sessionProjections.stateOf(agent.session, 'meeting')?.meetings.some(meeting => meeting.meetingId === record.meetingId)) {
       throw new RemoteError('meeting/unavailable', 'No stopped meeting with a saved recording carries this identity in this Session', {})
     }
-    const owner = this.owner(agent)
     if (owner.refining !== undefined) throw new Error('A recording is already being re-transcribed')
-    this.refineProviderFor(record.provider, chosen)
+    this.refineProviderFor(record.provider, chosen, record.language)
     this.beginRefine(owner, {
       meetingId: record.meetingId, path: recording.path, sources: record.sources ?? { mic: true, others: false }, preferred: record.provider,
       ...chosen === undefined ? {} : { chosen },
@@ -717,6 +863,15 @@ export class MeetingController extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   follow(agent: Agent, signal: AbortSignal): AsyncIterable<MeetingFrame> {
     const owner = this.owner(agent)
+    // A pending event survives a Host restart, but the corresponding in-memory work does not.
+    const state = this.ctx.sessionProjections.stateOf(agent.session, 'meeting')
+    for (const record of state?.meetings ?? []) {
+      if (record.summary?.status !== 'pending' || owner.summaries?.has(record.meetingId)) continue
+      agent.session.append('meeting/summary', {
+        meetingId: record.meetingId,
+        summary: { status: 'failed', error: 'Summary generation was interrupted', interrupted: true },
+      })
+    }
     const follower = new RemoteStreamFollower<MeetingFrame>(
       this.config.maxBufferedBytes,
       'Meeting follower exceeded its buffer; reconnect to recover the current state',
@@ -745,9 +900,9 @@ export class MeetingController extends TypertRemoteService {
    */
   private refineWindow(owner: OwnedSession, meeting: LiveMeeting): void {
     const recorder = meeting.recorder
-    if (recorder === undefined || meeting.windowJob !== undefined || meeting.info.phase !== 'recording') return
+    if (recorder === undefined || meeting.refineProvider === null || meeting.windowJob !== undefined || meeting.info.phase !== 'recording') return
     let provider: AsrProvider
-    try { provider = this.refineProviderFor(meeting.info.provider, meeting.refineProvider) }
+    try { provider = this.refineProviderFor(meeting.info.provider, meeting.refineProvider, meeting.info.language) }
     catch (_unsupported) { return /* Without a whole-file provider the live transcript stands. */ }
     const base = { meetingId: meeting.info.id, provider: provider.id, providerLabel: provider.fileLabel ?? provider.label }
     const session = owner.agent.session
@@ -758,9 +913,9 @@ export class MeetingController extends TypertRemoteService {
         const span = await extractWindow(recorder.dir, meeting.info.id, Math.max(0, replaceFrom - this.config.liveRefineOverlapMs), Number.MAX_SAFE_INTEGER / BYTES_PER_MS, target)
         const replaceTo = span === undefined ? 0 : span.toMs - this.config.liveRefineTailMs
         if (span === undefined || replaceTo - replaceFrom < 1000) return
-        const transcribed = await (provider.transcribeFile as NonNullable<AsrProvider['transcribeFile']>)({
+        const transcribed = await this.transcribeMeteredFile(owner.agent, provider, {
           path: target, diarize: true, signal: meeting.abort.signal, vocabulary: meeting.vocabulary,
-          ...meeting.info.language === undefined ? {} : { language: meeting.info.language },
+          ...languageHint(meeting.info.language),
         })
         if (meeting.info.phase !== 'recording' || meeting.abort.signal.aborted) return
         const inside = transcribed
@@ -792,16 +947,19 @@ export class MeetingController extends TypertRemoteService {
   }
 
   /** Pick the provider for a whole-file transcription: the browser's choice, the configured one, the meeting's own, then any registered provider that supports it. */
-  private refineProviderFor(preferred: string, chosen?: string): AsrProvider {
+  private refineProviderFor(preferred: string, chosen?: string, language?: string): AsrProvider {
     const ids = [chosen, this.config.refineProvider, preferred, ...this.ctx.asr.list().map(provider => provider.id)]
     for (const id of ids) {
       if (id === undefined || id === '') continue
       let provider: AsrProvider
       try { provider = this.ctx.asr.get(id as AsrProviderId) }
       catch (_unregistered) { continue /* A configured or recorded id may name a provider this deployment no longer mounts. */ }
-      if (provider.transcribeFile !== undefined) return provider
+      if (provider.transcribeFile === undefined) continue
+      if (language === undefined || (provider.fileLanguages ?? BASIC_SPEECH_LANGUAGES).includes(language)) return provider
+      if (id === chosen) throw new Error(`${provider.fileLabel ?? provider.label} cannot calibrate a recording in "${language}".`)
     }
-    throw new Error('No registered speech provider can transcribe a finished recording')
+    throw new Error(language === undefined ? 'No registered speech provider can transcribe a finished recording'
+      : `No registered speech provider can calibrate a recording in "${language}".`)
   }
 
   /**
@@ -815,7 +973,7 @@ export class MeetingController extends TypertRemoteService {
     if (!final && meeting.info.phase !== 'recording') return
     const lastEnd = Math.max(0, ...meeting.liveSegments.map(segment => segment.endMs))
     const toMs = final ? lastEnd + 1
-      : meeting.recorder !== undefined && this.config.liveRefineIntervalMs > 0 ? meeting.refinedUntilMs : lastEnd - this.config.liveRefineTailMs
+      : meeting.recorder !== undefined && meeting.refineProvider !== null && this.config.liveRefineIntervalMs > 0 ? meeting.refinedUntilMs : lastEnd - this.config.liveRefineTailMs
     const fromMs = state.correctedUntilMs
     if (toMs <= fromMs || (!final && toMs - fromMs < this.config.correction.minSpanMs)) return
     const policy = this.config.correction
@@ -863,7 +1021,7 @@ export class MeetingController extends TypertRemoteService {
   ): void {
     if (owner.refining !== undefined) return
     let provider: AsrProvider
-    try { provider = this.refineProviderFor(job.preferred, job.chosen) }
+    try { provider = this.refineProviderFor(job.preferred, job.chosen, job.language) }
     catch (_unsupported) { return /* A deployment with no whole-file provider keeps the live transcript. */ }
     const base = { meetingId: job.meetingId, provider: provider.id, providerLabel: provider.fileLabel ?? provider.label }
     const session = owner.agent.session
@@ -871,8 +1029,8 @@ export class MeetingController extends TypertRemoteService {
       session.append('meeting/refine-start', base)
       try {
         const vocabulary = await this.vocabulary.favoured(this.config.correction.maxFavouredTerms).catch(() => [] as string[])
-        const segments = await (provider.transcribeFile as NonNullable<AsrProvider['transcribeFile']>)({
-          path: job.path, diarize: true, signal: this.lifetime.signal, vocabulary, ...job.language === undefined ? {} : { language: job.language },
+        const segments = await this.transcribeMeteredFile(owner.agent, provider, {
+          path: job.path, diarize: true, signal: this.lifetime.signal, vocabulary, ...languageHint(job.language),
         })
         if (segments.length === 0) throw new Error('The provider found no speech in the recording')
         const before = [...this.ctx.sessionProjections.stateOf(session, 'meeting')?.meetings.find(meeting => meeting.meetingId === job.meetingId)?.segments ?? []]
@@ -916,6 +1074,7 @@ export class MeetingController extends TypertRemoteService {
       }
       const meeting = owner.meeting
       if (meeting !== undefined && meeting.info.phase !== 'stopped') await this.stopMeeting(owner, meeting, 'session-closed')
+      await Promise.allSettled(owner.summaries?.values() ?? [])
       for (const follower of owner.followers) follower.finish()
       owner.followers.clear()
       this.owners.delete(id)
@@ -983,38 +1142,26 @@ export class MeetingController extends TypertRemoteService {
     return this.voiceprintDomainOpen
   }
 
-  /**
-   * Resolve the enrolled voice and its provider for mic-channel verification.
-   * @returns the registered provider and the stored embedding.
-   * @throws a `meeting/voice-not-enrolled` RemoteError when the voiceprint seam is not mounted, no
-   * provider is registered on it, or no voice has been enrolled yet.
-   */
-  private async resolveMicVoice(): Promise<{ provider: VoiceprintProvider; profile: VoiceEmbedding }> {
+  /** Load the reference samples whose providers can still compare them. */
+  private async resolveAvailableMicVoice(): Promise<MicVoiceProfiles | undefined> {
     const voiceprint = this.ctx.get('voiceprint')
-    if (voiceprint === undefined) {
-      throw new RemoteError('meeting/voice-not-enrolled', 'Local speaker verification is not configured on this deployment', {})
-    }
-    const domain = await this.openVoiceprintDomain()
-    const record = domain.table('profile').get(VOICEPRINT_SELF_KEY)
-    if (record === undefined) {
-      throw new RemoteError('meeting/voice-not-enrolled', 'No voice has been enrolled yet; record your voice before starting a meeting without headphones', {})
-    }
+    if (voiceprint === undefined || voiceprint.list().length === 0) return undefined
+    let domain
     try {
-      return { provider: voiceprint.get(record.providerId), profile: record.embedding }
-    } catch (error) {
-      throw new RemoteError('meeting/voice-not-enrolled', error instanceof Error ? error.message : String(error), {})
-    }
-  }
-
-  /** Missing enrollment or a disconnected provider leaves every voice attributed to another participant. */
-  private async resolveAvailableMicVoice(): Promise<{ provider: VoiceprintProvider; profile: VoiceEmbedding } | undefined> {
-    if (!this.ctx.get('voiceprint')?.list().length) return undefined
-    try {
-      return await this.resolveMicVoice()
+      domain = await this.openVoiceprintDomain()
     } catch (error) {
       if (error instanceof RemoteError) return undefined
       throw error
     }
+    const table = domain.table('profile')
+    const profiles: MicVoiceProfiles = {}
+    for (const sample of ['zh', 'en', 'legacy'] as const) {
+      const profile = table.get(VOICEPRINT_SAMPLE_KEYS[sample])
+      if (profile === undefined) continue
+      try { profiles[sample] = { provider: voiceprint.get(profile.providerId), embedding: profile.embedding } }
+      catch { /* This sample's provider is absent; the others are still usable. */ }
+    }
+    return Object.keys(profiles).length > 0 ? profiles : undefined
   }
 
   private sink(address: AudioUplinkAddress): AudioSink | undefined {
@@ -1081,7 +1228,7 @@ export class MeetingController extends TypertRemoteService {
   private async deliverVerifiedMic(
     owner: OwnedSession, meeting: LiveMeeting, verification: MicVerification, segment: AsrSegment,
   ): Promise<void> {
-    const speaker = await verification.speakerFor(segment.startMs, segment.endMs)
+    const speaker = await verification.speakerFor(segment.startMs, segment.endMs, segment.text)
     // Re-check after the await: the meeting may have stopped while verification was in flight.
     if (this.isMeetingClosed(meeting)) return
     this.appendFinal(owner, meeting, 'mic', speaker, segment)
@@ -1147,15 +1294,28 @@ export class MeetingController extends TypertRemoteService {
       meeting.partials.clear()
       meeting.info = { ...meeting.info, phase: 'stopped', stopReason: reason, ...error === undefined ? {} : { error } }
       this.broadcast(owner, { type: 'state', info: meeting.info })
-      if (this.config.correction.enabled && reason !== 'session-closed') {
+      if (reason !== 'session-closed') this.finishAssistantMeeting(owner.agent, meeting.info.id)
+      let preparation: Promise<unknown> | undefined
+      if (this.config.correction.enabled && reason !== 'session-closed' && meeting.liveSegments.length > 0) {
         // Correcting the rest keeps the earlier passes; re-transcribing the whole recording would replace them.
-        void (meeting.correction.job ?? Promise.resolve()).then(() => { this.correctLive(owner, meeting, true) })
-      } else if (this.config.autoRefine && reason !== 'session-closed' && recordingPath !== undefined) {
+        preparation = (meeting.correction.job ?? Promise.resolve()).catch(() => undefined).then(() => {
+          this.correctLive(owner, meeting, true)
+          return meeting.correction.job
+        })
+      } else if (!this.config.correction.enabled && this.config.autoRefine && reason !== 'session-closed' && recordingPath !== undefined && meeting.refineProvider !== null) {
         this.beginRefine(owner, { meetingId: meeting.info.id, path: recordingPath, sources: meeting.info.sources, preferred: meeting.info.provider, ...meeting.refineProvider === undefined ? {} : { chosen: meeting.refineProvider }, ...meeting.info.language === undefined ? {} : { language: meeting.info.language } })
+        preparation = owner.refining
       }
+      if (reason !== 'session-closed') this.startSummary(owner, meeting.info.id, preparation)
       return meeting.info
     })()
     return meeting.stopping
+  }
+
+  private finishAssistantMeeting(agent: Agent, meetingId: MeetingId): void {
+    void this.assistant?.finishMeeting(agent, meetingId).catch((error: unknown) => {
+      this.ctx.logger.warn('Meeting assistant finalization failed', error)
+    })
   }
 
   private broadcast(owner: OwnedSession, frame: Omit<Extract<MeetingFrame, { type: 'partial' }>, 'sequence'> | Omit<Extract<MeetingFrame, { type: 'state' }>, 'sequence'>): void {

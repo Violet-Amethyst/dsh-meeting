@@ -12,7 +12,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { VoiceprintProvider, VoiceprintProviderId, VoiceprintProviderInfo } from './types.ts'
 
 export type * from './types.ts'
-export { VOICEPRINT_SELF_KEY, voiceprintDomainSpec, voiceprintProfileRecord, type VoiceprintProfileRecord } from './spec.ts'
+export { VOICEPRINT_SELF_KEY, VOICEPRINT_SAMPLE_KEYS, voiceprintDomainSpec, voiceprintProfileRecord, type VoiceprintProfileRecord } from './spec.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

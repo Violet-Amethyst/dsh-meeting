@@ -4,13 +4,18 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {
   ConversationNodeDefinition, ConversationViewBuilder, ConversationViewDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { MeetingConversationViewNode, MeetingSnapshot, MeetingTranscript } from './meeting-contract.ts'
+import type { MeetingConversationViewNode, MeetingSnapshot, MeetingTranscript, MeetingTranscriptSegment } from './meeting-contract.ts'
 
 /** Stable empty target used until a Session has assembled a meeting. */
 export const EMPTY_MEETING_SNAPSHOT: MeetingSnapshot = { meetings: [] }
 
 /** Definition kind under which meeting Contexts are keyed. */
 export const MEETING_DEFINITION_KIND = 'meeting'
+
+/** Correction changes text while retaining each original speaker and time range. */
+function segmentCoordinates(segment: Pick<MeetingTranscriptSegment, 'speaker' | 'startMs' | 'endMs'>): string {
+  return JSON.stringify([segment.speaker, segment.startMs, segment.endMs])
+}
 
 /** Folds one meeting's events into the transcript record its node carries. */
 export const meetingDefinition: ConversationNodeDefinition<MeetingTranscript> = {
@@ -28,6 +33,8 @@ export const meetingDefinition: ConversationNodeDefinition<MeetingTranscript> = 
       case 'meeting/refine-failed':
       case 'meeting/corrected':
       case 'meeting/correct-failed':
+      case 'meeting/summary':
+      case 'meeting/deleted':
         return { id: event.data.meetingId, role: 'update' }
       default:
         return null
@@ -47,6 +54,8 @@ export const meetingDefinition: ConversationNodeDefinition<MeetingTranscript> = 
   },
   update: (context, match) => {
     const event = meetingEventIdentity(match.event)
+    if (event.type === 'meeting/deleted') return { ...context.state, deleted: true, segments: [] }
+    if (event.type === 'meeting/summary') return { ...context.state, summary: event.data.summary }
     if (event.type === 'meeting/segment') {
       if (context.state.refinedUntilMs !== undefined && event.data.startMs < context.state.refinedUntilMs) return context.state
       return {
@@ -87,10 +96,22 @@ export const meetingDefinition: ConversationNodeDefinition<MeetingTranscript> = 
     }
     if (event.type === 'meeting/corrected') {
       const range = event.data.range
-      const kept = context.state.segments.filter(segment => segment.startMs < range.fromMs || segment.startMs >= range.toMs)
-      const source = kept[0]?.source ?? context.state.segments[0]?.source ?? 'mic'
+      const kept: MeetingTranscriptSegment[] = []
+      const sources = new Map<string, MeetingTranscriptSegment['source'][]>()
+      for (const segment of context.state.segments) {
+        if (segment.startMs < range.fromMs || segment.startMs >= range.toMs) {
+          kept.push(segment)
+          continue
+        }
+        const key = segmentCoordinates(segment)
+        const sameCoordinates = sources.get(key)
+        if (sameCoordinates === undefined) sources.set(key, [segment.source])
+        else sameCoordinates.push(segment.source)
+      }
+      const fallbackSource = kept[0]?.source ?? context.state.segments[0]?.source ?? 'mic'
       const corrected = event.data.segments.map((segment, index) => ({
-        seq: event.seq + index / (event.data.segments.length + 1), source, speaker: segment.speaker,
+        seq: event.seq + index / (event.data.segments.length + 1),
+        source: sources.get(segmentCoordinates(segment))?.shift() ?? fallbackSource, speaker: segment.speaker,
         text: segment.text, startMs: segment.startMs, endMs: segment.endMs,
       }))
       const upToMs = event.data.backfill === true ? context.state.correction?.upToMs : Math.max(context.state.correction?.upToMs ?? 0, range.toMs)
@@ -134,7 +155,7 @@ export class MeetingSnapshotBuilder implements ConversationViewBuilder<MeetingCo
   }
 
   private snapshot(): MeetingSnapshot {
-    return { meetings: [...this.nodes.values()].sort((left, right) => left.startedAt - right.startedAt) }
+    return { meetings: [...this.nodes.values()].filter(meeting => !meeting.deleted).sort((left, right) => left.startedAt - right.startedAt) }
   }
 }
 

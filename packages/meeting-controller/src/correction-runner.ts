@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { CORRECTION_SYSTEM, correctionPrompt, parseCorrection, type CorrectionSegment } from './correction.ts'
 import {
   applyAliases, favouredVocabulary, meetingVocabularyDomainSpec, mergeLearnedTerms, vocabularyKey,
@@ -69,7 +69,7 @@ export function newCorrectionState(): CorrectionState {
 
 /**
  * Whether a term looks like a name, product or acronym rather than an everyday word: it has a capital letter or a
- * digit, or it is a phrase. Only such terms bias recognition or replace text mechanically.
+ * digit, or it is a phrase. This limits automatic recognition hints and mechanical replacements.
  * @param term - canonical spelling.
  * @returns `true` for name-like terms.
  */
@@ -80,6 +80,7 @@ export function isNameLike(term: string): boolean {
 /** The durable vocabulary, opened on first use and shared by every Session of the controller. */
 export class VocabularyStore {
   private opening: Promise<Domain<typeof meetingVocabularyDomainSpec>> | undefined
+  private writes: Promise<void> = Promise.resolve()
 
   /** @param ctx - Host context carrying `storageDomain`. @param policy - confirmation rules. */
   constructor(private readonly ctx: Context, private readonly policy: VocabularyPolicy) {}
@@ -94,15 +95,22 @@ export class VocabularyStore {
     return this.opening
   }
 
+  /** Serialize the read and write together so overlapping meetings retain both sets of evidence. */
+  private write<T>(change: (table: KvTable<string, VocabularyTermRecord>) => Promise<T>): Promise<T> {
+    const result = this.writes.then(async () => change((await this.domain()).table('terms')))
+    this.writes = result.then(() => undefined, () => undefined)
+    return result
+  }
+
   /** @returns every stored term, newest change first. */
   async list(): Promise<VocabularyTermRecord[]> {
     const domain = await this.domain()
     return [...domain.table('terms').entries()].map(([, record]) => record).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
   }
 
-  /** @param limit - most terms. @returns confirmed name-like terms a speech provider should favour. */
+  /** @param limit - most terms. @returns confirmed manual terms and confirmed automatically learned names. */
   async favoured(limit: number): Promise<string[]> {
-    return favouredVocabulary((await this.list()).filter(record => isNameLike(record.term)), limit)
+    return favouredVocabulary((await this.list()).filter(record => record.source === 'user' || isNameLike(record.term)), limit)
   }
 
   /**
@@ -112,11 +120,11 @@ export class VocabularyStore {
    * @returns how many records changed.
    */
   async learn(terms: readonly LearnedTerm[], meetingId: string): Promise<number> {
-    const domain = await this.domain()
-    const table = domain.table('terms')
-    const writes = mergeLearnedTerms(key => table.get(key), terms, meetingId, this.policy, new Date().toISOString())
-    for (const [key, record] of writes) await table.put(key, record)
-    return writes.size
+    return this.write(async table => {
+      const writes = mergeLearnedTerms(key => table.get(key), terms, meetingId, this.policy, new Date().toISOString())
+      for (const [key, record] of writes) await table.put(key, record)
+      return writes.size
+    })
   }
 
   /**
@@ -129,27 +137,29 @@ export class VocabularyStore {
   async save(term: string, heardAs: readonly string[], status: 'candidate' | 'confirmed'): Promise<VocabularyTermRecord> {
     const clean = term.trim().replace(/\s+/gu, ' ')
     if (clean === '' || clean.length > 80) throw new Error('A vocabulary term needs 1 to 80 characters')
-    const domain = await this.domain()
     const key = vocabularyKey(clean)
-    const previous = domain.table('terms').get(key)
-    const record: VocabularyTermRecord = {
-      term: clean,
-      heardAs: [...new Set(heardAs.map(alias => alias.trim()).filter(alias => alias !== '' && alias.length <= 80 && vocabularyKey(alias) !== key))].slice(0, 20),
-      status, source: 'user', meetings: previous?.meetings ?? [],
-      ...previous?.certainty === undefined ? {} : { certainty: previous.certainty },
-      updatedAt: new Date().toISOString(),
-    }
-    await domain.table('terms').put(key, record)
-    return record
+    return this.write(async table => {
+      const previous = table.get(key)
+      const record: VocabularyTermRecord = {
+        term: clean,
+        heardAs: [...new Set(heardAs.map(alias => alias.trim()).filter(alias => alias !== '' && alias.length <= 80 && vocabularyKey(alias) !== key))].slice(0, 20),
+        status, source: 'user', meetings: previous?.meetings ?? [],
+        ...previous?.certainty === undefined ? {} : { certainty: previous.certainty },
+        updatedAt: new Date().toISOString(),
+      }
+      await table.put(key, record)
+      return record
+    })
   }
 
   /** @param term - any spelling of a stored term. @returns whether a record was removed. */
   async remove(term: string): Promise<boolean> {
-    return await (await this.domain()).table('terms').delete(vocabularyKey(term))
+    return this.write(table => table.delete(vocabularyKey(term)))
   }
 
   /** Release the domain handle; the next use reopens it. */
   async close(): Promise<void> {
+    await this.writes
     const opening = this.opening
     this.opening = undefined
     if (opening !== undefined) await (await opening).close()

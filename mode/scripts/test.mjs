@@ -17,6 +17,8 @@ try{
  await build({...common,entryPoints:[join(root,'tests/login.test.ts')],outfile:login})
  const instant=join(scratch,'instant.test.mjs')
  await build({...common,entryPoints:[join(root,'tests/instant.test.ts')],outfile:instant})
+ const assistantLifecycle=join(scratch,'assistant-lifecycle.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/assistant-lifecycle.test.ts')],outfile:assistantLifecycle})
  const refine=join(scratch,'refine.test.mjs')
  await build({...common,entryPoints:[join(root,'tests/refine.test.ts')],outfile:refine})
  const refineProvider=join(scratch,'refine-provider.test.mjs')
@@ -29,6 +31,10 @@ try{
  await build({...common,entryPoints:[join(root,'tests/playback.test.ts')],outfile:playback})
  const trash=join(scratch,'meeting-trash.test.mjs')
  await build({...common,entryPoints:[join(root,'tests/meeting-trash.test.ts')],outfile:trash})
- const result=spawnSync(process.execPath,['--test',join(root,'tests/persistence.test.mjs'),outfile,speakers,context,login,instant,refine,refineProvider,correction,trash,playback,panels],{stdio:'inherit'})
+ const cloudAsr=join(scratch,'cloud-asr.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/cloud-asr.test.ts')],outfile:cloudAsr})
+ const usage=join(scratch,'usage.test.mjs')
+ await build({...common,entryPoints:[join(root,'tests/usage.test.ts')],outfile:usage})
+ const result=spawnSync(process.execPath,['--test',join(root,'tests/persistence.test.mjs'),outfile,speakers,context,login,instant,assistantLifecycle,refine,refineProvider,correction,trash,playback,panels,cloudAsr,usage],{stdio:'inherit'})
  process.exitCode=result.status ?? 1
 }finally{await rm(scratch,{recursive:true,force:true})}

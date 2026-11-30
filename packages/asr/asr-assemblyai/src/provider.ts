@@ -8,6 +8,7 @@ import { distinctKeyterms,
   type AsrFileRequest, type AsrOpenRequest, type AsrProvider, type AsrProviderId, type AsrSegment, type AsrStream, type AsrWireEvent,
   type AsrWireProtocol, type AsrWord,
 } from '@deepseek-ai/dsh-asr'
+import { assemblyFileLanguages, assemblyLiveLanguages } from './languages.ts'
 
 /** Resolved connection facts for one provider instance. */
 export interface AssemblyAiProviderOptions {
@@ -154,6 +155,8 @@ export class AssemblyAiProvider implements AsrProvider {
   readonly label: string
   readonly fileLabel: string
   readonly credentialRef: string
+  readonly languages: readonly string[]
+  readonly fileLanguages: readonly string[]
 
   /** @param options - endpoint, model, bounds, and key resolution. */
   constructor(private readonly options: AssemblyAiProviderOptions) {
@@ -161,6 +164,8 @@ export class AssemblyAiProvider implements AsrProvider {
     this.label = `AssemblyAI ${assemblyAiModelName(options.speechModel)} Realtime`
     this.fileLabel = `AssemblyAI ${assemblyAiModelName(options.batchSpeechModels[0] ?? 'universal-2')}`
     this.credentialRef = options.credentialRef
+    this.languages = assemblyLiveLanguages(options.speechModel)
+    this.fileLanguages = assemblyFileLanguages(options.batchSpeechModels)
   }
 
   /**
@@ -177,7 +182,9 @@ export class AssemblyAiProvider implements AsrProvider {
     url.searchParams.set('sample_rate', '16000')
     url.searchParams.set('speaker_labels', request.diarize ? 'true' : 'false')
     url.searchParams.set('session_heartbeat', 'true')
-    if (request.language !== undefined) url.searchParams.set('language_codes', JSON.stringify([request.language]))
+    if (request.language !== undefined && this.options.speechModel !== 'universal-streaming-english') {
+      url.searchParams.set('language_codes', JSON.stringify([request.language]))
+    }
     const vocabulary = assemblyAiKeyterms(request.vocabulary, this.options.maxStreamingKeyterms)
     if (vocabulary.length > 0) url.searchParams.set('keyterms_prompt', JSON.stringify(vocabulary))
     const protocol: AsrWireProtocol = {

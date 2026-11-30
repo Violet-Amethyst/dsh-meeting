@@ -65,6 +65,7 @@ kind: "package-reference"
 | `stop(agentId, meetingId)` | 结束提供方流，等待其最终片段，追加 `meeting/stop`；过期的 id 以 `meeting/unavailable` 拒绝 |
 | `follow(agentId)` | 先一个快照帧，然后是 `partial` 与 `state` 帧；每一帧携带单调递增的 `sequence` |
 | `enrollVoice(request)` | 用已注册的声纹提供方注册（或替换）harness 用户的参考声音；没有挂载声纹提供方或请求的 id 未注册时以 `meeting/voice-not-enrolled` 拒绝 |
+| `voiceprintStatus()` | 返回中文、英语和旧版通用样本的保存状态，声纹向量留在 Host |
 | `voiceEnrolled()` | 本部署是否已至少成功执行过一次 `enrollVoice` |
 | `createMeetingDirectory()` | 在 `meetingsRoot` 下新建一个以 Host 本地日期时间命名的会议目录（`2026-09-28-1405`，重名时依次加 `-2`、`-3`、…），返回其绝对路径 |
 | `deleteMeeting(sessionId)` | 把已结束会议的目录和录音移到 `<meetingsRoot>/.trash/<sessionId>`。正在录音、重转或运行的 Session，与其他 Session 共用目录的 Session，以及目录不直接位于 `meetingsRoot` 下的 Session 都会被拒绝。没有 Agent 持有 Session 日志时立即移动，否则在下一次 Host 启动时移动 |
@@ -95,16 +96,16 @@ kind: "package-reference"
 
 会议录制期间，每隔 `correction.intervalMs`，把窗口重转已经覆盖的那一段，连同实时流对同一段的版本、上一轮留下的不超过 80 词的摘要、最近四行已校正文字和词典，一起发给校正模型。回答保留每一行的时间和发言人，记录为 `meeting/corrected`；请求先记录为 `meeting/correct-request`，失败记录为 `meeting/correct-failed`，这一段留给下一轮。停止时只校正剩余部分；手动重新转写整段录音后，会把新转写与被替换的转录对照，对整场会议校正一次。
 
-每一轮还会提出专有名词及其误识写法。词典是所有 Session 共享的 `meeting_vocabulary` 存储域，新词先作为候选，在 `correction.confirmAfterMeetings` 场会议中出现、模型高度确定或用户确认后才确认。已确认且像名称的词（含大写字母、数字或多个单词）会在下一场会议开始时交给识别服务优先识别，会议中词典变化时会重新发送，并记录为 `meeting/vocabulary`。在同一场会议中，模型高度确定的名称误识会在更早的行里替换，记录为带 `backfill` 标记的 `meeting/corrected`；普通词从不替换。
+每一轮还会提出专有名词及其误识写法。词典是所有 Session 共享的 `meeting_vocabulary` 存储域，新词先作为候选，在 `correction.confirmAfterMeetings` 场会议中出现、模型高度确定或用户确认后才确认。新的语音识别和整段录音重新转写会读取当前已确认词条。手动确认的词条适用于任何文字和大小写，自动确认的词条含大写字母、数字或多个单词时可作为识别提示。会议期间发送的识别提示变更记录为 `meeting/vocabulary`。在同一场会议中，模型高度确定的名称误识可在更早的行里替换，记录为带 `backfill` 标记的 `meeting/corrected`。
 
 <a id="private-meeting-assistance"></a>
 ### 私人会议辅助
 
-观察模式在辅助页面打开期间每五分钟更新同一个 Session 背景 Note。有查看者连接时，对话回合完成也会请求更新。即时模式停止 Note 自动更新，并拒绝迟到的自动摘要。两种模式都允许手动保存和重新生成；保存会取消进行中的推理，后续回答使用新 Note 版本。返回观察模式恢复更新；录音有独立的生命周期。
+录音期间或打开「协助」时，观察模式每五分钟更新同一个 Session 的背景 Note。正在录音或有协助查看者连接时，对话回合完成也会请求更新。即时模式暂停 Note 自动更新，并继续从新发言中识别问题。两种模式都允许手动保存和重新生成。保存会取消进行中的推理，后续回答使用新 Note 版本。返回观察模式会恢复更新，录音结束时也会请求最后一次更新。
 
 显式保存会锁定该 Note：观察模式的每五分钟自动更新和对话回合触发的更新会跳过已锁定的 Note，不会覆盖用户的编辑。显式点击更新即使没有新增源文本也会调用模型，成功后解除锁定，让观察模式的自动更新在下一次保存之前恢复生效。
 
-助手按发言人和通道合并相邻最终片段，默认保留最近八个话轮，不使用 partial 文本触发推理。只有辅助页面打开且处于即时模式时收到的其他参会者话轮才触发问题判断。辅助请求优先使用独立的辅助模型和推理等级，其次使用用户设置中的 `meeting-assistant.defaultModel`，两者都未配置时才跟随对话模型。切换辅助模型写入 `meeting-assistant/model`，不会写入 `model/selection` 或改变全局对话默认值；null 恢复辅助默认值。辅助页单独显示这项选择，区别于输入框菜单。进行中的请求保留已确定的模型，后续请求读取新选择。模型先返回 `wait`、`silent` 或问题；独立的流式请求再结合冻结 Note 和最近实际发言回答新问题。回答用一两句简短的第一人称话语，让用户可以直接对通话者说出，不包含指导或解释，并跟随最近对方发言的中文或英文。问题出现实质变化时取消旧回答。离开辅助页面取消推理但不停止 ASR；返回时不重放旧问题。
+助手按发言人和通道合并相邻的最终片段，默认保留最近十二个话轮。即时模式根据其他参会者的话轮识别问题，切换会议内的标签页时照常运行。辅助请求优先使用独立的辅助模型和推理等级，其次使用用户设置中的 `meeting-assistant.defaultModel`。两者都未配置时，即时应答通过可用的 DeepSeek 渠道使用 DeepSeek-V4.1-Flash，观察辅助跟随对话模型。切换辅助模型写入 `meeting-assistant/model`，不会写入 `model/selection` 或改变全局对话默认值；null 恢复辅助默认值。辅助页单独显示这项选择，区别于输入框菜单。进行中的请求保留已确定的模型，后续请求读取新选择。模型先返回 `wait`、`silent` 或问题；独立的流式请求再结合冻结 Note 和最近实际发言回答新问题。回答用一两句简短的第一人称话语，让用户可以直接对通话者说出，不包含指导或解释，并跟随最近对方发言的中文或英文。问题出现实质变化时取消旧回答。录音结束后，助手会处理完最后的发言。
 
 Host 将已提交 Note、模式变更、已结束的私人回答和完整模型请求输入及所选推理等级记录为独立事件，不混入转录事件。浏览器查看者共用一条权威状态流。[辅助运行时](src/assistant-runtime.ts)负责取消和冻结版本；[模型适配器](src/assistant-llm.ts)负责请求验证与超时。
 

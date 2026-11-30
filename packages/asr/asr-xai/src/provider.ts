@@ -134,17 +134,24 @@ export function decodeXaiBatch(body: BatchResponse): AsrSegment[] {
 /** xAI's documented cap on `keyterm` values per request. */
 const MAX_KEYTERMS = 100
 
+// https://docs.x.ai/developers/model-capabilities/audio/speech-to-text#supported-languages
+const GROK_TRANSCRIBE_LANGUAGES = 'auto ar bs bg yue ca zh hr cs da nl en fil fi fr de el hi hu id it ja ko mk ms nb fa pl pt ro ru sk es sv th tr uk ur vi'.split(' ')
+
 /** Streams to xAI's `/v1/stt` WebSocket. */
 export class XaiProvider implements AsrProvider {
   readonly id: AsrProviderId
   readonly label = 'xAI Grok Voice Transcribe'
   readonly fileLabel = 'xAI Grok Speech-to-Text'
   readonly credentialRef: string
+  readonly languages: readonly string[]
+  readonly fileLanguages: readonly string[]
 
   /** @param options - endpoint, model, bounds, and key resolution. */
   constructor(private readonly options: XaiProviderOptions) {
     this.id = options.id
     this.credentialRef = options.credentialRef
+    this.languages = options.model === 'grok-voice-transcribe-2.0' ? GROK_TRANSCRIBE_LANGUAGES : []
+    this.fileLanguages = this.languages
   }
 
   /**

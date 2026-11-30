@@ -29,7 +29,7 @@ function bench(overrides: Partial<AssistantModel> = {}) {
   const updates: AssistantUpdate[] = []
   const model: AssistantModel = {
     summarize: vi.fn(async () => ({ text: 'updated background', coveredSeq: 10 })),
-    track: vi.fn<AssistantModel['track']>(async () => ({ action: 'answer', question: 'What is the plan?' })),
+    track: vi.fn<AssistantModel['track']>(async () => ({ action: 'answer', question: 'What is the plan?', kind: 'general' })),
     answer: vi.fn(async function* () { yield 'Use '; yield 'the existing plan.' }),
     ...overrides,
   }
@@ -117,7 +117,7 @@ it('coalesces final snippets, uses the frozen background, and suppresses equival
   })
   runtime.accept(segment(3))
   await vi.advanceTimersByTimeAsync(200)
-  expect(model.track).toHaveBeenCalledTimes(2)
+  expect(model.track).toHaveBeenCalledTimes(3)
   expect(model.answer).toHaveBeenCalledTimes(1)
 })
 
@@ -134,7 +134,7 @@ it('does not replay historical questions on activation or answer microphone and 
 })
 
 it('does not publish late tracking after leaving Assist and preserves recording input', async () => {
-  const result = deferred<{ action: 'answer'; question: string }>()
+  const result = deferred<{ action: 'answer'; question: string; kind: 'general' }>()
   const { runtime, model } = bench({ track: vi.fn(() => result.promise) })
   runtime.setMode('instant')
   runtime.setActive(true)
@@ -142,7 +142,7 @@ it('does not publish late tracking after leaving Assist and preserves recording 
   await vi.advanceTimersByTimeAsync(200)
   runtime.setActive(false)
   runtime.accept(segment(2))
-  result.resolve({ action: 'answer', question: 'late' })
+  result.resolve({ action: 'answer', question: 'late', kind: 'general' })
   await vi.advanceTimersByTimeAsync(0)
   expect(model.answer).not.toHaveBeenCalled()
 })
@@ -151,7 +151,7 @@ it('marks old answers stale and never appends late tokens to a newer answer', as
   const old = deferred<string>()
   let count = 0
   const { runtime, updates } = bench({
-    track: async () => ({ action: 'answer', question: `question ${++count}` }),
+    track: async () => ({ action: 'answer', question: `question ${++count}`, kind: 'general' }),
     answer: async function* (_note, question) {
       if (question === 'question 1') { yield 'old'; yield await old.promise }
       else yield 'new answer'

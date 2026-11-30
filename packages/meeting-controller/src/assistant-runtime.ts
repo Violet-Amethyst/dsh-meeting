@@ -27,7 +27,7 @@ export type QuestionDecision =
 export interface AssistantModel {
   summarize(this: void, note: AssistantNote, signal: AbortSignal, force?: boolean): Promise<{ text: string; coveredSeq: number }>
   /** `escalate` re-checks with the deployment's stronger tracking effort. */
-  track(this: void, turns: readonly AssistantTurn[], question: string, signal: AbortSignal, escalate?: boolean): Promise<QuestionDecision>
+  track(this: void, turns: readonly AssistantTurn[], question: string, signal: AbortSignal, escalate?: boolean, afterSeq?: number): Promise<QuestionDecision>
   answer(this: void, note: AssistantNote, question: string, turns: readonly AssistantTurn[], signal: AbortSignal, kind: QuestionKind): AsyncIterable<string>
 }
 
@@ -58,6 +58,10 @@ export class AssistantRuntime {
   private epoch = 0
   private generation = 0
   private question = ''
+  private meetingId: MeetingId | undefined
+  private latestOtherSeq = -1
+  private trackedThrough = -1
+  private attemptedThrough = -1
   private note: AssistantNote
   private summary: AbortController | undefined
   private tracking: AbortController | undefined
@@ -84,6 +88,37 @@ export class AssistantRuntime {
    */
   background(): AssistantNote { return this.note }
 
+  /** Start collecting question context for a new recording or typed test. */
+  beginMeeting(meetingId: MeetingId): void {
+    this.assertOpen()
+    if (this.meetingId === meetingId) return
+    if (this.meetingId !== undefined) {
+      this.epoch++
+      this.cancelWork()
+    }
+    this.meetingId = meetingId
+    this.assembler.reset()
+    this.question = ''
+    this.latestOtherSeq = this.trackedThrough = this.attemptedThrough = -1
+  }
+
+  /** Finish processing the last recorded speech while the Host still owns the assistant. */
+  async finishMeeting(meetingId: MeetingId): Promise<void> {
+    if (this.closed || this.meetingId !== meetingId) return
+    const hadSummary = this.summary !== undefined
+    if (this.mode === 'observe') this.refreshNote()
+    await this.drainMeeting(meetingId)
+    if (this.closed || this.meetingId !== meetingId) return
+    if (hadSummary && this.mode === 'observe') {
+      this.refreshNote()
+      await this.drainMeeting(meetingId)
+    }
+    if (this.meetingId === meetingId) {
+      this.meetingId = undefined
+      this.latestOtherSeq = this.attemptedThrough
+    }
+  }
+
   /**
    * Lock immediately without awaiting an in-flight summary.
    * @param mode - explicit user selection.
@@ -92,16 +127,16 @@ export class AssistantRuntime {
     this.assertOpen()
     if (this.mode === mode) return
     this.publish({ type: 'mode', mode, noteVersion: this.note.version })
-    this.epoch++
-    this.cancelWork()
+    this.cancelWork(true)
     this.mode = mode
-    this.question = ''
+    this.attemptedThrough = this.trackedThrough
     this.reschedule()
+    this.scheduleTrack()
   }
 
   /**
    * Grant inference permission without replaying historical questions.
-   * @param active - whether an Assist occupant permits automatic inference.
+   * @param active - whether the Host permits automatic inference.
    */
   setActive(active: boolean): void {
     this.assertOpen()
@@ -109,7 +144,6 @@ export class AssistantRuntime {
     this.active = active
     this.epoch++
     this.cancelWork()
-    this.question = ''
     this.reschedule()
   }
 
@@ -134,18 +168,33 @@ export class AssistantRuntime {
    */
   accept(segment: AssistantSegment): void {
     this.assertOpen()
+    if (this.meetingId !== undefined && segment.meetingId !== this.meetingId) return
     const turn = this.assembler.accept(segment)
-    if (!turn || !this.active || this.mode !== 'instant') return
-    this.tracking?.abort()
-    this.tracking = undefined
-    if (this.pending !== undefined) clearTimeout(this.pending)
-    this.pending = undefined
-    if (turn.identity !== 'other') return
-    // A queued trailing pass sees the latest facts; in-flight answers continue until a material question change.
+    if (turn?.identity !== 'other') return
+    this.latestOtherSeq = segment.seq
+    this.scheduleTrack()
+  }
+
+  private scheduleTrack(): void {
+    if (!this.active || this.mode !== 'instant' || this.tracking || this.pending !== undefined
+      || this.latestOtherSeq <= this.attemptedThrough) return
+    // Bound the batching window and let an in-flight classifier settle while later turns accumulate.
     this.pending = setTimeout(() => {
       this.pending = undefined
       this.launch(this.track())
     }, this.policy.trackDelayMs)
+  }
+
+  private async drainMeeting(meetingId: MeetingId): Promise<void> {
+    while (!this.closed && this.meetingId === meetingId) {
+      if (this.pending !== undefined) {
+        clearTimeout(this.pending)
+        this.pending = undefined
+        this.launch(this.track())
+      }
+      if (this.jobs.size === 0) return
+      await Promise.allSettled(this.jobs)
+    }
   }
 
   /**
@@ -167,9 +216,11 @@ export class AssistantRuntime {
         const result = await this.model.summarize(note, abort.signal, explicit)
         if (abort.signal.aborted || this.epoch !== epoch || this.summary !== abort) return
         if (!explicit && result.text === note.text && result.coveredSeq === note.coveredSeq) return
-        this.tracking?.abort()
-        this.answering?.abort()
-        this.question = ''
+        if (explicit) {
+          this.tracking?.abort()
+          this.answering?.abort()
+          this.question = ''
+        }
         const next = Object.freeze({ text: result.text, coveredSeq: result.coveredSeq, version: note.version + 1, pinned: false })
         this.publish({ type: 'note', note: next })
         this.note = next
@@ -199,14 +250,17 @@ export class AssistantRuntime {
     this.tracking = abort
     const turns = this.assembler.snapshot()
     const epoch = this.epoch
+    const through = this.latestOtherSeq
+    const after = this.trackedThrough
     try {
-      let result = await this.model.track(turns, this.question, abort.signal)
+      let result = await this.model.track(turns, this.question, abort.signal, false, after)
       if (abort.signal.aborted || epoch !== this.epoch || this.tracking !== abort) return
       // A fast tracker can echo the prior question instead of reading new speech; a stronger pass decides.
       if (result.action === 'answer' && this.question !== '' && result.question === this.question) {
-        result = await this.model.track(turns, this.question, abort.signal, true)
+        result = await this.model.track(turns, this.question, abort.signal, true, after)
         if (abort.signal.aborted || epoch !== this.epoch || this.tracking !== abort) return
       }
+      this.trackedThrough = through
       if (result.action !== 'answer' || result.question === this.question) return
       this.question = result.question
       this.answering?.abort()
@@ -216,7 +270,11 @@ export class AssistantRuntime {
     } catch (error) {
       if (!abort.signal.aborted) this.error('track', error)
     } finally {
-      if (this.tracking === abort) this.tracking = undefined
+      if (this.tracking === abort) {
+        this.attemptedThrough = through
+        this.tracking = undefined
+        this.scheduleTrack()
+      }
     }
   }
 
@@ -255,12 +313,15 @@ export class AssistantRuntime {
     if (this.active && this.mode === 'observe') this.interval = setInterval(() =>{  this.refreshNote() }, this.policy.observeIntervalMs)
   }
 
-  private cancelWork(): void {
+  private cancelWork(keepAnswer = false): void {
     const summarizing = this.summary !== undefined
     this.summary?.abort()
     this.tracking?.abort()
-    this.answering?.abort()
-    this.summary = this.tracking = this.answering = undefined
+    this.summary = this.tracking = undefined
+    if (!keepAnswer) {
+      this.answering?.abort()
+      this.answering = undefined
+    }
     if (summarizing) this.publish({ type: 'note-status', updating: false })
     if (this.pending !== undefined) clearTimeout(this.pending)
     this.pending = undefined

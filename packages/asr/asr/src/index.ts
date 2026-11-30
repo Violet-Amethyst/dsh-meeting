@@ -81,6 +81,8 @@ export class AsrRegistry extends Service {
   list(): AsrProviderInfo[] {
     return [...this.providers.values()].map(provider => ({
       id: provider.id, label: provider.label, credentialRef: provider.credentialRef,
+      ...provider.languages === undefined ? {} : { languages: [...provider.languages] },
+      ...provider.fileLanguages === undefined ? {} : { fileLanguages: [...provider.fileLanguages] },
       ...provider.transcribeFile !== undefined && provider.fileLabel !== undefined ? { fileLabel: provider.fileLabel } : {},
     }))
   }

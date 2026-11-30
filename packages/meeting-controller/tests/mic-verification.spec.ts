@@ -17,13 +17,17 @@ function fakeProvider(match: (clip: { pcm16: Uint8Array }) => VoiceprintMatchRes
   }
 }
 
+function verifyLegacy(provider: VoiceprintProvider, retentionMs = 30_000) {
+  return new MicVerification({ legacy: { provider, embedding: [1, 0] } }, retentionMs, 'en')
+}
+
 describe('MicVerification', () => {
   it('matches a segment sliced from the frames written so far', async () => {
     const match = vi.fn((_clip: { pcm16: Uint8Array }) => ({ isMatch: true, score: 0.9 }))
-    const verification = new MicVerification(fakeProvider(match), [1, 0], 30_000)
+    const verification = verifyLegacy(fakeProvider(match))
     verification.append(frame(500))
     verification.append(frame(500))
-    const speaker = await verification.speakerFor(200, 800)
+    const speaker = await verification.speakerFor(200, 800, 'Testing the audio')
     expect(speaker).toBe('me')
     expect(match).toHaveBeenCalledOnce()
     // The slice covers every frame overlapping [200, 800): both 500 ms frames.
@@ -31,27 +35,27 @@ describe('MicVerification', () => {
   })
 
   it('returns other when the provider reports no match', async () => {
-    const verification = new MicVerification(fakeProvider(() => ({ isMatch: false, score: 0.1 })), [1, 0], 30_000)
+    const verification = verifyLegacy(fakeProvider(() => ({ isMatch: false, score: 0.1 })))
     verification.append(frame(1000))
-    expect(await verification.speakerFor(0, 500)).toBe('other')
+    expect(await verification.speakerFor(0, 500, 'Testing the audio')).toBe('other')
   })
 
   it('returns other without calling the provider when nothing overlaps the requested range', async () => {
     const match = vi.fn(() => ({ isMatch: true, score: 1 }))
-    const verification = new MicVerification(fakeProvider(match), [1, 0], 30_000)
+    const verification = verifyLegacy(fakeProvider(match))
     verification.append(frame(100))
-    expect(await verification.speakerFor(5000, 5500)).toBe('other')
+    expect(await verification.speakerFor(5000, 5500, 'Testing the audio')).toBe('other')
     expect(match).not.toHaveBeenCalled()
   })
 
   it('drops frames older than the retention window as new audio arrives', async () => {
     const match = vi.fn(() => ({ isMatch: true, score: 1 }))
-    const verification = new MicVerification(fakeProvider(match), [1, 0], 500)
+    const verification = verifyLegacy(fakeProvider(match), 500)
     verification.append(frame(300)) // covers [0, 300)
     verification.append(frame(300)) // covers [300, 600); cutoff = 600 - 500 = 100, still keeps [0, 300)
     verification.append(frame(300)) // covers [600, 900); cutoff = 900 - 500 = 400, now drops [0, 300)
-    expect(await verification.speakerFor(0, 300)).toBe('other')
+    expect(await verification.speakerFor(0, 300, 'Testing the audio')).toBe('other')
     expect(match).not.toHaveBeenCalled()
-    expect(await verification.speakerFor(600, 900)).toBe('me')
+    expect(await verification.speakerFor(600, 900, 'Testing the audio')).toBe('me')
   })
 })

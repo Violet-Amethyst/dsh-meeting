@@ -17,7 +17,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// src/client.tsx
+// mode/src/client.tsx
 var client_exports = {};
 __export(client_exports, {
   apply: () => apply3,
@@ -28,13 +28,35 @@ __export(client_exports, {
   name: () => name
 });
 module.exports = __toCommonJS(client_exports);
-var import_react8 = require("react");
+var import_react14 = require("react");
+var import_dsh_client_ui_primitives8 = require("@deepseek-ai/dsh-client-ui-primitives");
 
-// src/panels.ts
+// mode/src/panels.ts
 var NAV_LIMITS = { min: 180, max: 420 };
 var CONTROLS_LIMITS = { min: 260, max: 600 };
 var MAIN_MIN_WIDTH = 360;
 var storageKey = (name2) => `dsh-meeting:panel:${name2}`;
+var SPLIT_MIN = 25;
+var SPLIT_MAX = 75;
+var SPLIT_DEFAULT = 50;
+var splitKey = "dsh-meeting:split-height";
+function clampSplitHeight(percent) {
+  return Number.isFinite(percent) ? Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(percent))) : SPLIT_DEFAULT;
+}
+function readSplitHeight() {
+  try {
+    const stored = globalThis.localStorage?.getItem(splitKey);
+    return stored ? clampSplitHeight(Number(stored)) : SPLIT_DEFAULT;
+  } catch {
+    return SPLIT_DEFAULT;
+  }
+}
+function writeSplitHeight(percent) {
+  try {
+    globalThis.localStorage?.setItem(splitKey, String(percent));
+  } catch {
+  }
+}
 function clampPanelWidth(width, limits, current, mainWidth) {
   const available = current + mainWidth - MAIN_MIN_WIDTH;
   return Math.round(Math.max(limits.min, Math.min(width, limits.max, available)));
@@ -66,13 +88,90 @@ function writePanelLayout(name2, layout) {
   }
 }
 
-// ../packages/meeting-controller/src/client/index.ts
+// mode/src/SplitDivider.tsx
+var import_react = require("react");
+var import_jsx_runtime = require("react/jsx-runtime");
+function SplitDivider({ label, controls, value, resize, save }) {
+  const drag = (0, import_react.useRef)(null);
+  function heightAt(event, current) {
+    return clampSplitHeight(current.start + 100 * (event.clientY - current.y) / current.height);
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+    "div",
+    {
+      className: "meeting-split-handle",
+      role: "separator",
+      tabIndex: 0,
+      "aria-orientation": "horizontal",
+      "aria-label": label,
+      "aria-controls": controls,
+      "aria-valuemin": SPLIT_MIN,
+      "aria-valuemax": SPLIT_MAX,
+      "aria-valuenow": value,
+      title: label,
+      onPointerDown: (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        const handle = event.currentTarget;
+        const bar = handle.parentElement;
+        const height = bar.parentElement.getBoundingClientRect().height - bar.getBoundingClientRect().height;
+        if (height <= 0) return;
+        event.preventDefault();
+        handle.focus({ preventScroll: true });
+        handle.setPointerCapture(event.pointerId);
+        drag.current = { id: event.pointerId, y: event.clientY, height, start: value };
+        handle.dataset.dragging = "true";
+      },
+      onPointerMove: (event) => {
+        const current = drag.current;
+        if (current?.id === event.pointerId) resize(heightAt(event, current));
+      },
+      onPointerUp: (event) => {
+        const current = drag.current;
+        if (current?.id !== event.pointerId) return;
+        drag.current = null;
+        delete event.currentTarget.dataset.dragging;
+        save(heightAt(event, current));
+      },
+      onLostPointerCapture: (event) => {
+        const current = drag.current;
+        if (current?.id !== event.pointerId) return;
+        drag.current = null;
+        delete event.currentTarget.dataset.dragging;
+        resize(current.start);
+      },
+      onDoubleClick: () => save(SPLIT_DEFAULT),
+      onKeyDown: (event) => {
+        let next;
+        switch (event.key) {
+          case "ArrowUp":
+            next = value - 5;
+            break;
+          case "ArrowDown":
+            next = value + 5;
+            break;
+          case "Home":
+            next = SPLIT_MIN;
+            break;
+          case "End":
+            next = SPLIT_MAX;
+            break;
+          default:
+            return;
+        }
+        event.preventDefault();
+        save(clampSplitHeight(next));
+      }
+    }
+  );
+}
+
+// packages/meeting-controller/src/client/index.ts
 var import_cordis2 = require("@deepseek-ai/cordis");
 
-// ../packages/meeting-controller/src/client/model.ts
+// packages/meeting-controller/src/client/model.ts
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 
-// ../../deepseek-harness/packages/typert/protocol/lib/index.js
+// ../deepseek-harness/packages/typert/protocol/lib/index.js
 var import_cordis = require("@deepseek-ai/cordis");
 var RemoteError = class extends Error {
   code;
@@ -96,7 +195,7 @@ function remoteErrorOf(value) {
   if (typeof value === "object" && value !== null && value.isDSHRemoteError === true && typeof value.code === "string") return value;
 }
 
-// ../packages/meeting-controller/src/client/uplink.ts
+// packages/meeting-controller/src/client/uplink.ts
 var MEETING_AUDIO_PATH = "/api/meeting.audio";
 function audioUplinkUrl(origin, options) {
   const url2 = new URL(MEETING_AUDIO_PATH, origin);
@@ -151,7 +250,7 @@ var AudioUplinkSocket = class {
   }
 };
 
-// ../packages/meeting-controller/src/client/model.ts
+// packages/meeting-controller/src/client/model.ts
 var MEETING_RECORDING_PATH = "/api/meeting.recording";
 var MeetingViewError = class extends RemoteError {
   constructor(issue2, message = issue2) {
@@ -216,10 +315,12 @@ var MeetingView = class {
    * status is owned by the panel that reads it.
    * @param providerId - registered voiceprint provider id, from `MeetingEnvironment.voiceprintProviderId`.
    * @param clip - reference clip, mono 16 kHz signed 16-bit little-endian PCM, base64-encoded.
+   * @param language - target reference slot. Omission retains the legacy shared-reference behavior.
    * @throws when the Host rejects the enrollment (no voiceprint seam, unregistered provider, or a transport failure).
    */
-  async enrollVoice(providerId, clip) {
-    valueOf(await this.remote.enrollVoice({ providerId, clip }));
+  async enrollVoice(providerId, clip, language) {
+    const request = { providerId, clip, ...language === void 0 ? {} : { language } };
+    valueOf(await this.remote.enrollVoice(request));
   }
   /**
    * @returns whether `enrollVoice` has succeeded at least once on this deployment.
@@ -228,28 +329,19 @@ var MeetingView = class {
   async voiceEnrolled() {
     return valueOf(await this.remote.voiceEnrolled());
   }
+  /** Read the saved reference slots, keeping compatibility with the older boolean API. */
+  async voiceprintStatus() {
+    if (this.remote.voiceprintStatus === void 0) {
+      return { legacy: await this.voiceEnrolled(), zh: false, en: false };
+    }
+    return valueOf(await this.remote.voiceprintStatus());
+  }
   /**
    * @returns this Session's saved recordings, oldest first; the caller owns any list it renders.
    * @throws on a transport failure.
    */
   async recordings() {
     return valueOf(await this.remote.recordings(this.sessionId));
-  }
-  /** @returns the meeting vocabulary, newest change first; rejects on a transport or storage failure. */
-  async vocabulary() {
-    return valueOf(await this.vocabularyRemote().listVocabulary());
-  }
-  /** @param request - spelling, misrecognitions and status. @returns after the term is stored; rejects on failure. */
-  async saveVocabularyTerm(request) {
-    valueOf(await this.vocabularyRemote().saveVocabularyTerm(request));
-  }
-  /** @param term - any spelling of a stored term. @returns after it is removed; rejects on failure. */
-  async deleteVocabularyTerm(term) {
-    valueOf(await this.vocabularyRemote().deleteVocabularyTerm(term));
-  }
-  /** The vocabulary methods the plugin adds to the generated face. */
-  vocabularyRemote() {
-    return this.remote;
   }
   /**
    * @param meetingId - a saved recording of this Session.
@@ -450,7 +542,7 @@ function valueOf(result) {
   return result.value;
 }
 
-// ../packages/meeting-controller/src/client/assistant.ts
+// packages/meeting-controller/src/client/assistant.ts
 var import_dsh_client_store2 = require("@deepseek-ai/dsh-client-store");
 var AssistantView = class {
   constructor(id, remote, gateway) {
@@ -569,7 +661,7 @@ var AssistantView = class {
   }
 };
 
-// ../packages/meeting-controller/src/client/index.ts
+// packages/meeting-controller/src/client/index.ts
 var MAX_UPLINK_BUFFERED_BYTES = 32e3;
 var UPLINK_RETRY_MS = 1e3;
 var ClientMeetings = class extends import_cordis2.Service {
@@ -638,6 +730,25 @@ var ClientMeetings = class extends import_cordis2.Service {
     if (!result.ok) throw result.error;
     return result.value;
   }
+  /** @returns the shared vocabulary, newest change first. */
+  async listVocabulary() {
+    const result = await this.vocabularyRemote().listVocabulary();
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+  /** @param request - spelling, misrecognitions and status. */
+  async saveVocabularyTerm(request) {
+    const result = await this.vocabularyRemote().saveVocabularyTerm(request);
+    if (!result.ok) throw result.error;
+  }
+  /** @param term - spelling of the stored term to remove. */
+  async deleteVocabularyTerm(term) {
+    const result = await this.vocabularyRemote().deleteVocabularyTerm(term);
+    if (!result.ok) throw result.error;
+  }
+  vocabularyRemote() {
+    return this.remote;
+  }
   /**
    * Resolve one shared assistant model for all Session viewers.
    * @param sessionId - owner of the shared background.
@@ -656,14 +767,20 @@ function apply(ctx) {
   new ClientMeetings(ctx, ctx.remote.meeting);
 }
 
-// ../packages/ui-meeting/src/client/locales.ts
+// packages/ui-meeting/src/client/locales.ts
 var zh = {
   assistTextTest: "\u6587\u5B57\u63D0\u95EE\u6D4B\u8BD5\uFF08\u65E0\u9700\u5F55\u97F3\uFF09",
   assistTestQuestion: "\u6587\u5B57\u6D4B\u8BD5\u95EE\u9898",
   assistTestSend: "\u53D1\u9001\u6D4B\u8BD5\u95EE\u9898",
   assistReplyStyle: "\u56DE\u7B54\u957F\u5EA6\uFF1A\u6700\u591A {sentences} \u53E5 \xB7 \u82F1\u6587\u6700\u591A {words} \u8BCD \xB7 \u53EF\u5728\u5BF9\u8BDD\u4E2D\u4FEE\u6539",
-  assistContext: "\u80CC\u666F\uFF1A\u5F53\u524D\u5BF9\u8BDD + {count} \u4EFD\u7F13\u5B58\u8D44\u6599 \xB7 \u7B14\u8BB0\u53EF\u9009",
+  assistContext: "\u80CC\u666F\uFF1A\u5F53\u524D\u5BF9\u8BDD + {count} \u4EFD\u7F13\u5B58\u8D44\u6599",
+  vocabularyHeading: "\u5168\u5C40\u4F1A\u8BAE\u8BCD\u5178",
+  vocabularyRefresh: "\u5237\u65B0",
+  vocabularyLoading: "\u6B63\u5728\u8BFB\u53D6\u8BCD\u5178\u2026",
   roomMic: "\u9EA6\u514B\u98CE\uFF08\u73B0\u573A\u58F0\u97F3\uFF09",
+  audioSourceHelp: "\u4E86\u89E3 {source}",
+  microphoneHelp: "\u6536\u5B9E\u9645\u9EA6\u514B\u98CE\u542C\u5230\u7684\u58F0\u97F3\uFF0C\u5305\u62EC\u4F60\u8BF4\u7684\u8BDD\u548C\u540C\u4E00\u623F\u95F4\u91CC\u7684\u4EBA\u3002\u6234\u8033\u673A\u5F00\u7EBF\u4E0A\u4F1A\uFF0C\u60F3\u8BB0\u5F55\u81EA\u5DF1\u7684\u53D1\u8A00\uFF0C\u5C31\u6253\u5F00\u8FD9\u4E00\u9879\u3002",
+  systemAudioHelp: "\u76F4\u63A5\u6536\u7535\u8111\u64AD\u653E\u7684\u58F0\u97F3\uFF0C\u4F8B\u5982 Zoom \u6216 Google Meet \u7684\u901A\u8BDD\uFF0C\u5373\u4F7F\u58F0\u97F3\u53EA\u5728\u8033\u673A\u91CC\u64AD\u653E\u4E5F\u53EF\u4EE5\u3002\u60F3\u540C\u65F6\u8BB0\u5F55\u81EA\u5DF1\u548C\u7EBF\u4E0A\u53D1\u8A00\uFF0C\u5C31\u628A\u9EA6\u514B\u98CE\u4E5F\u6253\u5F00\u3002",
   allAsOther: "\u9ED8\u8BA4\u6309\u5BF9\u65B9\u53D1\u8A00\u5904\u7406 \xB7 \u53EF\u89E6\u53D1\u5373\u65F6\u5E94\u7B54\u3002",
   voiceMatchMode: "\u58F0\u7EB9\u6BD4\u5BF9\u6210\u529F\u624D\u6807\u4E3A\u300C\u6211\u300D\uFF0C\u5176\u4ED6\u53D1\u8A00\u6309\u5BF9\u65B9\u5904\u7406\u3002",
   voiceChecking: "\u6B63\u5728\u68C0\u67E5\u58F0\u7EB9\u2026",
@@ -714,8 +831,9 @@ var zh = {
   mic: "\u6211\u7684\u9EA6\u514B\u98CE",
   micDevice: "\u9EA6\u514B\u98CE\u8BBE\u5907",
   micDefault: "\u7CFB\u7EDF\u9ED8\u8BA4",
-  others: "\u5BF9\u65B9\u58F0\u97F3",
-  othersDisplay: "\u7CFB\u7EDF\u58F0\u97F3\uFF08\u684C\u9762\uFF09/ \u5171\u4EAB\u97F3\u9891\uFF08\u6D4F\u89C8\u5668\uFF09",
+  others: "\u7CFB\u7EDF\u97F3\u9891",
+  othersSystem: "\u7535\u8111\u64AD\u653E\u7684\u58F0\u97F3\uFF08\u684C\u9762\uFF09",
+  othersDisplay: "\u5171\u4EAB\u97F3\u9891\uFF08\u6D4F\u89C8\u5668\uFF09",
   othersDevice: "\u8F93\u5165\u8BBE\u5907\uFF08\u865A\u62DF\u58F0\u5361\uFF09",
   start: "\u5F00\u59CB\u4F1A\u8BAE",
   starting: "\u6B63\u5728\u8FDE\u63A5\u8BC6\u522B\u670D\u52A1\u2026",
@@ -733,8 +851,8 @@ var zh = {
   refineButton: "\u5B8C\u6574\u6821\u51C6\u5F55\u97F3",
   correctedUpTo: "DeepSeek \u5DF2\u6821\u6B63\u81F3 {time}",
   correctFailed: "DeepSeek \u6821\u6B63\u5931\u8D25\uFF1A{message}",
-  vocabulary: "\u4F1A\u8BAE\u8BCD\u5178\uFF08\u5DF2\u786E\u8BA4 {count}\uFF09",
-  vocabularyHint: "\u5DF2\u786E\u8BA4\u7684\u8BCD\u4F1A\u8BA9\u8BC6\u522B\u4F18\u5148\u542C\u6210\u5B83\uFF0C\u5E76\u5728\u6821\u6B63\u65F6\u4F7F\u7528\uFF1B\u5019\u9009\u8BCD\u53EA\u5728\u6821\u6B63\u65F6\u53C2\u8003\u3002\u4F1A\u8BAE\u4E2D\u81EA\u52A8\u5B66\u5230\u7684\u4E13\u6709\u540D\u8BCD\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002",
+  vocabulary: "\u5DF2\u786E\u8BA4 {count} \u4E2A\u8BCD\u6761",
+  vocabularyHint: "\u6240\u6709\u4F1A\u8BAE\u5171\u4EAB\u8FD9\u4EFD\u8BCD\u5178\u3002\u516C\u53F8\u540D\u79F0\u3001\u7F29\u5199\u548C\u4E13\u4E1A\u672F\u8BED\u53EF\u624B\u52A8\u6DFB\u52A0\uFF0C\u4E5F\u4F1A\u4ECE\u4F1A\u8BAE\u6821\u6B63\u4E2D\u9010\u6B65\u79EF\u7D2F\u3002\u5DF2\u786E\u8BA4\u8BCD\u6761\u53EF\u7528\u4E8E\u8BED\u97F3\u8BC6\u522B\u548C\u6574\u6BB5\u5F55\u97F3\u6821\u51C6\uFF0C\u5019\u9009\u8BCD\u4F9B\u6587\u5B57\u6821\u6B63\u53C2\u8003\u3002",
   vocabularyTerm: "\u6B63\u786E\u5199\u6CD5",
   vocabularyHeardAs: "\u5E38\u88AB\u542C\u6210\uFF08\u9017\u53F7\u5206\u9694\uFF0C\u53EF\u7559\u7A7A\uFF09",
   vocabularyAdd: "\u6DFB\u52A0",
@@ -757,25 +875,59 @@ var zh = {
   keyPlaceholder: "\u7C98\u8D34 {ref}",
   keySaved: "\u5BC6\u94A5\u5DF2\u4FDD\u5B58\u3002",
   keyFailed: "\u4FDD\u5B58\u5BC6\u94A5\u5931\u8D25\uFF1A{message}",
+  speechLoading: "\u6B63\u5728\u8BFB\u53D6\u670D\u52A1\u914D\u7F6E\u2026",
+  speechLookupFailed: "\u65E0\u6CD5\u8BFB\u53D6\u8BED\u97F3\u670D\u52A1\u914D\u7F6E\u3002",
+  speechUnavailable: "\u5F53\u524D\u6CA1\u6709\u53EF\u914D\u7F6E\u7684\u8BED\u97F3\u670D\u52A1\u3002",
+  speechSetupTitle: "\u914D\u7F6E\u8BED\u97F3\u670D\u52A1",
+  speechSetupClose: "\u5173\u95ED\u8BBE\u7F6E",
+  speechSetupPickerHint: "\u9009\u62E9\u4E00\u5BB6\u670D\u52A1\uFF0C\u6309\u63D0\u793A\u83B7\u53D6\u5E76\u6DFB\u52A0 API Key\u3002",
+  speechVendor: "\u5382\u5546",
+  speechVendorConsole: "\u6253\u5F00 {provider} \u63A7\u5236\u53F0",
+  speechVendorSteps: "\u5728\u5B98\u7F51\u767B\u5F55\u6216\u6CE8\u518C\uFF0C\u6309\u9700\u5F00\u901A\u8BA1\u8D39\u5E76\u521B\u5EFA API Key\uFF0C\u518D\u56DE\u5230\u8FD9\u91CC\u7C98\u8D34\u3002",
+  speechKeyLabel: "API Key",
+  speechManageKeys: "\u7BA1\u7406 API Key",
+  speechKeyReadOnly: "\u6B64\u5BC6\u94A5\u7531 DSH \u5BBF\u4E3B\u914D\u7F6E\u7BA1\u7406\u3002",
+  speechSaving: "\u6B63\u5728\u4FDD\u5B58\u2026",
+  speechSave: "\u4FDD\u5B58\u5E76\u542F\u7528",
+  speechSaveFailed: "\u65E0\u6CD5\u4FDD\u5B58\u670D\u52A1\u51ED\u636E\uFF0C\u8BF7\u91CD\u8BD5\u3002",
+  speechCloudSteps: "\u5728\u5382\u5546\u63A7\u5236\u53F0\u5F00\u901A\u6240\u9700\u7684\u5B9E\u65F6\u8BC6\u522B\u6216\u5F55\u97F3\u8F6C\u5199\u670D\u52A1\uFF0C\u7136\u540E\u586B\u5199\u5BF9\u5E94\u51ED\u636E\u3002",
+  speechActivate: "\u5F00\u901A\u8BED\u97F3\u670D\u52A1",
+  speechAccountAppId: "\u67E5\u770B\u8D26\u53F7 AppID",
+  speechFieldsInvalid: "\u8BF7\u68C0\u67E5\u51ED\u636E\u683C\u5F0F\uFF0C\u5E76\u586B\u5199\u5168\u90E8\u5B57\u6BB5\u3002",
   uplink: "\u97F3\u9891\u901A\u9053",
   uplinkConnecting: "\u8FDE\u63A5\u4E2D",
   uplinkOpen: "\u5DF2\u8FDE\u63A5",
   uplinkClosed: "\u5DF2\u65AD\u5F00",
   captureFailed: "\u65E0\u6CD5\u91C7\u96C6\u300C{source}\u300D\uFF1A{message}",
+  capturePreparing: "\u6B63\u5728\u6253\u5F00\u97F3\u6E90\u2026",
   capturePermission: "\u6D4F\u89C8\u5668\u62D2\u7EDD\u4E86\u8BBF\u95EE\u6743\u9650\uFF0C\u8BF7\u5728\u5730\u5740\u680F\u5141\u8BB8\u9EA6\u514B\u98CE\u6216\u5171\u4EAB\u3002",
   captureNoAudio: "\u5171\u4EAB\u65F6\u6CA1\u6709\u52FE\u9009\u300C\u5171\u4EAB\u97F3\u9891\u300D\uFF0C\u8BF7\u91CD\u65B0\u5171\u4EAB\u5E76\u52FE\u9009\u3002",
   captureUnavailable: "\u6B64\u6D4F\u89C8\u5668\u4E0D\u652F\u6301\u97F3\u9891\u91C7\u96C6\u3002",
+  captureDesktopUnavailable: "\u684C\u9762\u97F3\u9891\u7EC4\u4EF6\u5C1A\u672A\u8FDE\u63A5\u3002\u8BF7\u91CD\u65B0\u6253\u5F00 DeepSeek Harness \u540E\u91CD\u8BD5\u3002",
+  captureSystemAudioPermission: "\u8BF7\u5728\u300C\u7CFB\u7EDF\u8BBE\u7F6E \u2192 \u9690\u79C1\u4E0E\u5B89\u5168 \u2192 \u5F55\u5C4F\u4E0E\u7CFB\u7EDF\u5F55\u97F3 \u2192 \u4EC5\u7CFB\u7EDF\u5F55\u97F3\u300D\u4E2D\u5141\u8BB8 DeepSeek Harness\uFF0C\u518D\u9000\u51FA\u5E76\u91CD\u65B0\u6253\u5F00\u5E94\u7528\u3002",
+  captureScreenPermission: "\u8BF7\u5728\u300C\u7CFB\u7EDF\u8BBE\u7F6E \u2192 \u9690\u79C1\u4E0E\u5B89\u5168 \u2192 \u5F55\u5C4F\u4E0E\u7CFB\u7EDF\u5F55\u97F3\u300D\u4E2D\u5141\u8BB8 DeepSeek Harness\uFF0C\u518D\u9000\u51FA\u5E76\u91CD\u65B0\u6253\u5F00\u5E94\u7528\u3002",
+  captureMicrophonePermission: "\u8BF7\u5728\u300C\u7CFB\u7EDF\u8BBE\u7F6E \u2192 \u9690\u79C1\u4E0E\u5B89\u5168 \u2192 \u9EA6\u514B\u98CE\u300D\u4E2D\u5141\u8BB8 DeepSeek Harness\u3002",
   captureEnded: "\u300C{source}\u300D\u7684\u91C7\u96C6\u5DF2\u505C\u6B62\u3002",
   alreadyActive: "\u8FD9\u4E2A\u4F1A\u8BDD\u5DF2\u7ECF\u5728\u5F55\u5236\u4F1A\u8BAE\u3002",
   providerFailed: "\u8BC6\u522B\u670D\u52A1\u65E0\u6CD5\u8FDE\u63A5\uFF1A{message}",
   unavailable: "\u4F1A\u8BAE\u4E0D\u5B58\u5728\u6216\u5DF2\u7ED3\u675F\u3002",
   followEnded: "\u4F1A\u8BAE\u72B6\u6001\u6D41\u5DF2\u7ED3\u675F\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002",
   invalidFrame: "\u4F1A\u8BAE\u72B6\u6001\u4F20\u8F93\u5F02\u5E38\uFF0C\u8BF7\u91CD\u65B0\u8FDE\u63A5\u3002",
-  hint: "\u4EC5\u91C7\u96C6\u97F3\u9891\uFF0C\u4E0D\u5F55\u5236\u89C6\u9891\uFF1B\u58F0\u97F3\u53D1\u9001\u7ED9\u6240\u9009\u8BC6\u522B\u670D\u52A1\u3002\u7CFB\u7EDF\u58F0\u97F3\u53EF\u80FD\u5305\u542B\u5176\u4ED6\u5E94\u7528\uFF0C\u8BF7\u5173\u95ED\u65E0\u5173\u97F3\u6E90\u3002\u8BB0\u5F55\u663E\u793A\u5728\u300C\u4F1A\u8BAE\u300D\u89C6\u56FE\u4E2D\u3002",
+  hint: "\u9EA6\u514B\u98CE\u6536\u73B0\u573A\u58F0\u97F3\uFF0C\u7CFB\u7EDF\u97F3\u9891\u6536\u8BBE\u5907\u64AD\u653E\u7684\u58F0\u97F3\u3002\u53EF\u4EE5\u540C\u65F6\u5F00\u542F\u3002\u4EC5\u91C7\u96C6\u97F3\u9891\uFF0C\u6240\u9009\u97F3\u6E90\u4F1A\u53D1\u9001\u7ED9\u8BED\u97F3\u8BC6\u522B\u670D\u52A1\u3002\u7CFB\u7EDF\u97F3\u9891\u53EF\u80FD\u5305\u542B\u5176\u4ED6\u5E94\u7528\u7684\u58F0\u97F3\u3002",
   durationLabel: "\u5F00\u59CB\u4E8E {time}",
   level: "\u97F3\u91CF",
   language_en: "\u82F1\u8BED",
   language_zh: "\u4E2D\u6587",
+  language_auto: "\u81EA\u52A8",
+  languageAdd: "\u6DFB\u52A0\u8BED\u8A00",
+  languageSearch: "\u641C\u7D22\u8BED\u8A00\u6216\u4EE3\u7801",
+  languageNoMatch: "\u5F53\u524D\u8BC6\u522B\u670D\u52A1\u6CA1\u6709\u5339\u914D\u7684\u53EF\u6DFB\u52A0\u8BED\u8A00\u3002",
+  languageNoMore: "\u5F53\u524D\u8BC6\u522B\u670D\u52A1\u6CA1\u6709\u5176\u4ED6\u53EF\u6DFB\u52A0\u7684\u8BED\u8A00\u3002",
+  languageNoOptions: "\u5F53\u524D\u8BC6\u522B\u6A21\u578B\u672A\u58F0\u660E\u53EF\u7528\u8BED\u79CD\uFF0C\u8BF7\u66F4\u6362\u8BC6\u522B\u670D\u52A1\u3002",
+  languagePickProvider: "\u9009\u62E9\u8BC6\u522B\u670D\u52A1\u540E\uFF0C\u53EF\u4F7F\u7528\u8BE5\u670D\u52A1\u652F\u6301\u7684\u8BED\u8A00\u3002",
+  languageAutoHint: "\u7531\u5F53\u524D\u8BC6\u522B\u670D\u52A1\u5224\u65AD\u8BED\u79CD\uFF0C\u8303\u56F4\u53D6\u51B3\u4E8E\u6240\u9009\u6A21\u578B\u3002",
+  languageUnsupported: "\u5F53\u524D\u8BC6\u522B\u670D\u52A1\u65E0\u6CD5\u624B\u52A8\u6307\u5B9A\u6B64\u8BED\u79CD\u3002",
+  languageRefineUnavailable: "\u5F53\u524D\u6821\u51C6\u670D\u52A1\u4E0D\u652F\u6301\u6240\u9009\u8BED\u79CD\u3002\u53EF\u7EE7\u7EED\u8F6C\u5199\uFF0C\u6216\u66F4\u6362\u6821\u51C6\u670D\u52A1\u3002",
   headphones: "\u6211\u6234\u7740\u8033\u673A",
   headphonesHint: "\u4E0D\u6234\u8033\u673A\u65F6\uFF0C\u9EA6\u514B\u98CE\u58F0\u97F3\u4F1A\u7528\u4F60\u5F55\u5236\u7684\u58F0\u7EB9\u9010\u6BB5\u6821\u9A8C\uFF0C\u907F\u514D\u628A\u522B\u4EBA\u7684\u8BDD\u8BB0\u6210\u4F60\u8BF4\u7684\u3002",
   enrollTitle: "\u58F0\u7EB9\u6821\u9A8C",
@@ -783,11 +935,28 @@ var zh = {
   enrollAgain: "\u91CD\u65B0\u5F55\u5236",
   enrollRecording: "\u5F55\u5236\u4E2D\u2026 {seconds}/{total} \u79D2",
   enrollSaving: "\u6B63\u5728\u4FDD\u5B58\u2026",
-  enrollDone: "\u5DF2\u5F55\u5236\u3002",
+  enrollDone: "\u8FD9\u4EFD\u58F0\u7EB9\u5DF2\u4FDD\u5B58\u3002",
   enrollFailed: "\u5F55\u5236\u5931\u8D25\uFF1A{message}",
   enrolled: "\u5DF2\u5F55\u5236\u58F0\u7EB9",
   notEnrolled: "\u5C1A\u672A\u5F55\u5236\u58F0\u7EB9",
-  enrollPrompt: "\u70B9\u51FB\u5F55\u5236\u540E\uFF0C\u7528\u5E73\u65F6\u8BF4\u8BDD\u7684\u8BED\u901F\u6717\u8BFB\u4E0B\u9762\u8FD9\u6BB5\u4E2D\u82F1\u6587\uFF1A",
+  myVoiceprint: "\u6211\u7684\u58F0\u7EB9",
+  enrollSave: "\u4FDD\u5B58\u58F0\u7EB9",
+  enrollCancel: "\u53D6\u6D88\u5F55\u5236",
+  enrollReady: "\u5F55\u5236\u5B8C\u6210\uFF0C\u53EF\u4EE5\u4FDD\u5B58\u58F0\u7EB9\u3002",
+  enrollReadyReplace: "\u5F55\u5236\u5B8C\u6210\u3002\u4FDD\u5B58\u540E\u4F1A\u66F4\u65B0\u8FD9\u4E2A\u8BED\u79CD\u7684\u6837\u672C\u3002",
+  enrollReplaced: "\u8FD9\u4E2A\u8BED\u79CD\u7684\u58F0\u7EB9\u5DF2\u66F4\u65B0\u3002",
+  enrollUnavailable: "\u672C\u673A\u58F0\u7EB9\u5F15\u64CE\u4E0D\u53EF\u7528\u3002",
+  enrollAfterMeeting: "\u8BF7\u5728\u4F1A\u8BAE\u7ED3\u675F\u540E\u5F55\u5236\u6216\u4FDD\u5B58\u58F0\u7EB9\u3002",
+  voiceSampleIntro: "\u5206\u522B\u5F55\u4E00\u6BB5\uFF0C\u5E2E\u52A9\u4F1A\u8BAE\u8FA8\u8BA4\u4F60\u7684\u53D1\u8A00\u3002",
+  voiceSampleGroup: "\u58F0\u7EB9\u6837\u672C\u8BED\u8A00",
+  voiceSampleZh: "\u4E2D\u6587",
+  voiceSampleEn: "\u82F1\u8BED",
+  voiceSampleCount: "\u5DF2\u5F55 {count}/2",
+  voiceSampleReady: "\u5DF2\u5F55\u5236",
+  voiceSampleMissing: "\u5F85\u5F55\u5236",
+  voiceLegacySample: "\u73B0\u6709\u58F0\u7EB9\u53EF\u7528\u3002\u8865\u5F55\u540E\u53EF\u6309\u8BED\u79CD\u6BD4\u5BF9\u3002",
+  voiceRecordingProgress: "\u58F0\u7EB9\u5F55\u5236\u8FDB\u5EA6",
+  enrollPrompt: "\u7528\u5E73\u65F6\u7684\u8BED\u901F\u6717\u8BFB\u3002\u5F55\u5236 {seconds} \u79D2\u3002",
   playerPlay: "\u64AD\u653E",
   playerPause: "\u6682\u505C",
   playerPrevious: "\u4E0A\u4E00\u53E5",
@@ -806,15 +975,24 @@ var zh = {
   recordingDownload: "\u4E0B\u8F7D",
   recordingWhen: "{m}\u6708{d}\u65E5 {HH}:{mm}",
   recordingFailed: "\u4E0B\u8F7D\u5931\u8D25\uFF1A{message}",
-  enrollScript: "Hi, this is my voice for meeting verification. I often switch between English and Chinese in the same conversation. \u4F60\u597D\uFF0C\u8FD9\u662F\u6211\u7528\u6765\u505A\u4F1A\u8BAE\u58F0\u7EB9\u6821\u9A8C\u7684\u58F0\u97F3\uFF0C\u6211\u5E73\u65F6\u8BF4\u8BDD\u7ECF\u5E38\u4E2D\u82F1\u6587\u6DF7\u7740\u8BF4\u3002"
+  downloadRecording: "\u4E0B\u8F7D\u5F55\u97F3",
+  downloadTranscript: "\u4E0B\u8F7D\u8F6C\u5199",
+  enrollScriptZh: "\u6211\u4EEC\u5148\u770B\u770B\u8FD9\u5468\u7684\u8FDB\u5EA6\uFF0C\u804A\u804A\u9047\u5230\u7684\u95EE\u9898\uFF0C\u518D\u4E00\u8D77\u5B9A\u597D\u4E0B\u5468\u7684\u5B89\u6392\u3002",
+  enrollScriptEn: "Let\u2019s start with a quick update on how things went this week. Then we can talk through any open questions and agree on what to do next."
 };
 var en = {
   assistTextTest: "Test a typed question (no recording)",
   assistTestQuestion: "Text test question",
   assistTestSend: "Send test question",
   assistReplyStyle: "Reply length: up to {sentences} sentences \xB7 {words} English words \xB7 Set preferences in Chat",
-  assistContext: "Context: Chat + {count} cached sources \xB7 Note optional",
+  assistContext: "Context: Chat + {count} cached sources",
+  vocabularyHeading: "Shared meeting dictionary",
+  vocabularyRefresh: "Refresh",
+  vocabularyLoading: "Loading dictionary\u2026",
   roomMic: "Microphone (room audio)",
+  audioSourceHelp: "About {source}",
+  microphoneHelp: "Captures what your microphone hears, including you and others in the room. Enable it to include your voice when you join an online meeting wearing headphones.",
+  systemAudioHelp: "Captures computer playback, such as a Zoom or Google Meet call, even through headphones. Enable the microphone as well to include your own voice.",
   allAsOther: "Speech is treated as other participants by default and can trigger Instant replies.",
   voiceMatchMode: "Only a voiceprint match is labelled me; other speech is treated as other participants.",
   voiceChecking: "Checking voice enrollment\u2026",
@@ -865,8 +1043,9 @@ var en = {
   mic: "My microphone",
   micDevice: "Microphone",
   micDefault: "System default",
-  others: "Other participants",
-  othersDisplay: "System audio (desktop) / shared audio (browser)",
+  others: "System audio",
+  othersSystem: "Computer playback (desktop)",
+  othersDisplay: "Shared audio (browser)",
   othersDevice: "Input device (virtual audio)",
   start: "Start meeting",
   starting: "Connecting to the speech provider\u2026",
@@ -884,8 +1063,8 @@ var en = {
   refineButton: "Re-transcribe recording",
   correctedUpTo: "Corrected by DeepSeek up to {time}",
   correctFailed: "DeepSeek correction failed: {message}",
-  vocabulary: "Meeting vocabulary ({count} confirmed)",
-  vocabularyHint: "Confirmed terms are favoured by recognition and used in correction; candidates only guide correction. Names learned during meetings appear here.",
+  vocabulary: "{count} confirmed",
+  vocabularyHint: "All meetings share this dictionary. Add company names, abbreviations and technical terms, or review terms learned through transcript correction. Confirmed terms can guide speech recognition and full-recording re-transcription. Candidate terms inform text correction.",
   vocabularyTerm: "Correct spelling",
   vocabularyHeardAs: "Often heard as (comma-separated, optional)",
   vocabularyAdd: "Add",
@@ -908,25 +1087,59 @@ var en = {
   keyPlaceholder: "Paste {ref}",
   keySaved: "Key saved.",
   keyFailed: "Saving the key failed: {message}",
+  speechLoading: "Loading service configuration\u2026",
+  speechLookupFailed: "Could not load the speech service configuration.",
+  speechUnavailable: "There are no speech services available to set up.",
+  speechSetupTitle: "Set up speech services",
+  speechSetupClose: "Close setup",
+  speechSetupPickerHint: "Choose a provider to get and add an API key.",
+  speechVendor: "Provider",
+  speechVendorConsole: "Open the {provider} console",
+  speechVendorSteps: "Sign in or create an account, set up billing if needed, then create an API key and paste it here.",
+  speechKeyLabel: "API key",
+  speechManageKeys: "Manage API keys",
+  speechKeyReadOnly: "This key is managed by the DSH host.",
+  speechSaving: "Saving\u2026",
+  speechSave: "Save and enable",
+  speechSaveFailed: "Could not save the service credentials. Try again.",
+  speechCloudSteps: "Enable the live or recorded transcription products you need in the provider console, then enter the credentials here.",
+  speechActivate: "Activate speech services",
+  speechAccountAppId: "Find your account AppID",
+  speechFieldsInvalid: "Check the credential format and fill in all fields.",
   uplink: "Audio channel",
   uplinkConnecting: "Connecting",
   uplinkOpen: "Connected",
   uplinkClosed: "Disconnected",
   captureFailed: "Could not capture \u201C{source}\u201D: {message}",
+  capturePreparing: "Opening audio sources\u2026",
   capturePermission: "The browser refused access. Allow the microphone or the share in the address bar.",
   captureNoAudio: "The share carried no audio. Share again with \u201CShare audio\u201D enabled.",
   captureUnavailable: "This browser cannot capture audio.",
+  captureDesktopUnavailable: "Desktop audio is unavailable. Reopen DeepSeek Harness and try again.",
+  captureSystemAudioPermission: "Allow DeepSeek Harness under System Settings \u2192 Privacy & Security \u2192 Screen & System Audio Recording \u2192 System Audio Recording Only, then quit and reopen the app.",
+  captureScreenPermission: "Allow DeepSeek Harness under System Settings \u2192 Privacy & Security \u2192 Screen & System Audio Recording, then quit and reopen the app.",
+  captureMicrophonePermission: "Allow DeepSeek Harness under System Settings \u2192 Privacy & Security \u2192 Microphone.",
   captureEnded: "Capture of \u201C{source}\u201D stopped.",
   alreadyActive: "This Session is already recording a meeting.",
   providerFailed: "The speech provider could not connect: {message}",
   unavailable: "The meeting no longer exists.",
   followEnded: "The meeting state stream ended. Reconnect to continue.",
   invalidFrame: "The meeting state could not be received. Reconnect to recover it.",
-  hint: "Audio only, no video recording. Audio goes to the selected speech provider. System audio may include other apps; close unrelated sound sources. The transcript appears in the \u201CMeeting\u201D view.",
+  hint: "The microphone captures sound in the room. System audio captures playback. You can enable both. Only audio from selected sources goes to the speech provider. System audio may include sound from other apps.",
   durationLabel: "Started {time}",
   level: "Level",
   language_en: "English",
   language_zh: "Chinese",
+  language_auto: "Auto",
+  languageAdd: "Add language",
+  languageSearch: "Search languages or codes",
+  languageNoMatch: "No matching languages to add from this provider.",
+  languageNoMore: "This provider has no other languages to add.",
+  languageNoOptions: "Choose a speech provider with a supported language list.",
+  languagePickProvider: "Choose a speech provider to see its supported languages.",
+  languageAutoHint: "The speech provider detects languages supported by its model.",
+  languageUnsupported: "This provider cannot use this language as a hint.",
+  languageRefineUnavailable: "The calibration provider does not support this language. You can transcribe or choose another calibration provider.",
   headphones: "I am wearing headphones",
   headphonesHint: "Without headphones, mic audio is checked segment by segment against your recorded voice, so someone else\u2019s words are not logged as yours.",
   enrollTitle: "Voice verification",
@@ -934,11 +1147,28 @@ var en = {
   enrollAgain: "Record again",
   enrollRecording: "Recording\u2026 {seconds}/{total}s",
   enrollSaving: "Saving\u2026",
-  enrollDone: "Recorded.",
+  enrollDone: "Voice sample saved.",
   enrollFailed: "Recording failed: {message}",
   enrolled: "Voice recorded",
   notEnrolled: "No voice recorded yet",
-  enrollPrompt: "After you press record, read this English and Chinese passage aloud at your normal pace:",
+  myVoiceprint: "My voiceprint",
+  enrollSave: "Save voiceprint",
+  enrollCancel: "Cancel recording",
+  enrollReady: "Recording finished. You can save your voiceprint.",
+  enrollReadyReplace: "Recording finished. Save to update the sample for this language.",
+  enrollReplaced: "Voice sample updated for this language.",
+  enrollUnavailable: "The local voiceprint engine is unavailable.",
+  enrollAfterMeeting: "Record or save your voiceprint after the meeting ends.",
+  voiceSampleIntro: "Record a Chinese and an English sample to help Meetings recognize when you speak.",
+  voiceSampleGroup: "Voice sample language",
+  voiceSampleZh: "Chinese",
+  voiceSampleEn: "English",
+  voiceSampleCount: "{count}/2 recorded",
+  voiceSampleReady: "Recorded",
+  voiceSampleMissing: "To record",
+  voiceLegacySample: "Your existing voiceprint is available. Add samples for language-specific matching.",
+  voiceRecordingProgress: "Voice sample recording progress",
+  enrollPrompt: "Read the passage at your normal pace. Each recording lasts {seconds} seconds.",
   playerPlay: "Play",
   playerPause: "Pause",
   playerPrevious: "Previous sentence",
@@ -957,19 +1187,25 @@ var en = {
   recordingDownload: "Download",
   recordingWhen: "{m}/{d} {HH}:{mm}",
   recordingFailed: "Download failed: {message}",
-  enrollScript: "Hi, this is my voice for meeting verification. I often switch between English and Chinese in the same conversation. \u4F60\u597D\uFF0C\u8FD9\u662F\u6211\u7528\u6765\u505A\u4F1A\u8BAE\u58F0\u7EB9\u6821\u9A8C\u7684\u58F0\u97F3\uFF0C\u6211\u5E73\u65F6\u8BF4\u8BDD\u7ECF\u5E38\u4E2D\u82F1\u6587\u6DF7\u7740\u8BF4\u3002"
+  downloadRecording: "Download recording",
+  downloadTranscript: "Download transcript",
+  enrollScriptZh: "\u6211\u4EEC\u5148\u770B\u770B\u8FD9\u5468\u7684\u8FDB\u5EA6\uFF0C\u804A\u804A\u9047\u5230\u7684\u95EE\u9898\uFF0C\u518D\u4E00\u8D77\u5B9A\u597D\u4E0B\u5468\u7684\u5B89\u6392\u3002",
+  enrollScriptEn: "Let\u2019s start with a quick update on how things went this week. Then we can talk through any open questions and agree on what to do next."
 };
 var NS = "meeting";
 
-// ../support/event-identity.ts
+// support/event-identity.ts
 function meetingEventIdentity(event) {
   if (!event.type.startsWith("plugin:meeting/") && !event.type.startsWith("plugin:meeting-assistant/")) return event;
   return { ...event, type: event.type.slice("plugin:".length) };
 }
 
-// ../packages/ui-meeting/src/client/meeting-definitions.ts
+// packages/ui-meeting/src/client/meeting-definitions.ts
 var EMPTY_MEETING_SNAPSHOT = { meetings: [] };
 var MEETING_DEFINITION_KIND = "meeting";
+function segmentCoordinates(segment) {
+  return JSON.stringify([segment.speaker, segment.startMs, segment.endMs]);
+}
 var meetingDefinition = {
   kind: MEETING_DEFINITION_KIND,
   target: "meeting",
@@ -985,6 +1221,8 @@ var meetingDefinition = {
       case "meeting/refine-failed":
       case "meeting/corrected":
       case "meeting/correct-failed":
+      case "meeting/summary":
+      case "meeting/deleted":
         return { id: event.data.meetingId, role: "update" };
       default:
         return null;
@@ -1004,6 +1242,8 @@ var meetingDefinition = {
   },
   update: (context, match) => {
     const event = meetingEventIdentity(match.event);
+    if (event.type === "meeting/deleted") return { ...context.state, deleted: true, segments: [] };
+    if (event.type === "meeting/summary") return { ...context.state, summary: event.data.summary };
     if (event.type === "meeting/segment") {
       if (context.state.refinedUntilMs !== void 0 && event.data.startMs < context.state.refinedUntilMs) return context.state;
       return {
@@ -1052,11 +1292,22 @@ var meetingDefinition = {
     }
     if (event.type === "meeting/corrected") {
       const range = event.data.range;
-      const kept = context.state.segments.filter((segment) => segment.startMs < range.fromMs || segment.startMs >= range.toMs);
-      const source = kept[0]?.source ?? context.state.segments[0]?.source ?? "mic";
+      const kept = [];
+      const sources = /* @__PURE__ */ new Map();
+      for (const segment of context.state.segments) {
+        if (segment.startMs < range.fromMs || segment.startMs >= range.toMs) {
+          kept.push(segment);
+          continue;
+        }
+        const key = segmentCoordinates(segment);
+        const sameCoordinates = sources.get(key);
+        if (sameCoordinates === void 0) sources.set(key, [segment.source]);
+        else sameCoordinates.push(segment.source);
+      }
+      const fallbackSource = kept[0]?.source ?? context.state.segments[0]?.source ?? "mic";
       const corrected = event.data.segments.map((segment, index) => ({
         seq: event.seq + index / (event.data.segments.length + 1),
-        source,
+        source: sources.get(segmentCoordinates(segment))?.shift() ?? fallbackSource,
         speaker: segment.speaker,
         text: segment.text,
         startMs: segment.startMs,
@@ -1098,7 +1349,7 @@ var MeetingSnapshotBuilder = class {
     return this.snapshot();
   }
   snapshot() {
-    return { meetings: [...this.nodes.values()].sort((left, right) => left.startedAt - right.startedAt) };
+    return { meetings: [...this.nodes.values()].filter((meeting) => !meeting.deleted).sort((left, right) => left.startedAt - right.startedAt) };
   }
 };
 var meetingViewDefinition = {
@@ -1111,20 +1362,20 @@ function registerMeetingConversation(ctx) {
   ctx.uiConversation.views.register(meetingViewDefinition);
 }
 
-// ../packages/ui-meeting/src/client/index.ts
+// packages/ui-meeting/src/client/index.ts
 function apply2(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), "ui-meeting: dictionaries");
   registerMeetingConversation(ctx);
 }
 
-// ../packages/ui-meeting/src/client/MeetingTab.tsx
-var import_react = require("react");
-var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+// packages/ui-meeting/src/client/MeetingTab.tsx
+var import_react4 = require("react");
+var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
 
-// ../packages/ui-meeting/src/client/audio-capture.ts
+// packages/ui-meeting/src/client/audio-capture.ts
 var import_dsh_client_store3 = require("@deepseek-ai/dsh-client-store");
 
-// ../packages/ui-meeting/src/client/pcm-worklet.ts
+// packages/ui-meeting/src/client/pcm-worklet.ts
 var PCM_WORKLET_NAME = "dsh-pcm-worklet";
 function pcmWorklet() {
   const FRAME = 1600;
@@ -1153,11 +1404,11 @@ function pcmWorkletSource() {
   return `(${pcmWorklet.toString()})()`;
 }
 
-// ../packages/ui-meeting/src/client/audio-capture.ts
+// packages/ui-meeting/src/client/audio-capture.ts
 var CaptureError = class extends Error {
   /**
-   * @param code - `permission` (denied or dismissed), `noAudio` (display share without audio), `unavailable` (API missing).
-   * @param cause - browser error.
+   * @param code - capture failure or the specific desktop permission needed.
+   * @param cause - underlying browser or desktop error.
    */
   constructor(code, cause) {
     super(code, cause === void 0 ? void 0 : { cause });
@@ -1166,10 +1417,24 @@ var CaptureError = class extends Error {
   }
   code;
 };
+function nativeCaptureError(error51) {
+  const message = typeof error51 === "string" ? error51 : error51 instanceof Error ? error51.message : "";
+  const code = /^\[([a-z-]+)\]/u.exec(message)?.[1];
+  switch (code) {
+    case "system-audio-permission":
+    case "screen-recording-permission":
+    case "microphone-permission":
+      return new CaptureError(code, error51);
+    default:
+      return error51;
+  }
+}
 function pageBrowser() {
-  const nativeAudio = globalThis.dshDesktopAudio;
+  const desktop = globalThis;
+  const nativeAudio = desktop.dshDesktopAudio;
+  const nativeAudioMissing = nativeAudio === void 0 && typeof desktop.__TAURI_INTERNALS__?.invoke === "function";
   const mediaDevices = globalThis.navigator?.mediaDevices;
-  if (mediaDevices === void 0 && nativeAudio === void 0) throw new CaptureError("unavailable");
+  if (mediaDevices === void 0 && nativeAudio === void 0 && !nativeAudioMissing) throw new CaptureError("unavailable");
   return {
     mediaDevices: mediaDevices ?? {
       enumerateDevices: () => Promise.resolve([]),
@@ -1177,7 +1442,8 @@ function pageBrowser() {
       getDisplayMedia: () => Promise.reject(new CaptureError("unavailable"))
     },
     createContext: () => new AudioContext({ sampleRate: 16e3 }),
-    ...nativeAudio === void 0 ? {} : { nativeAudio }
+    ...nativeAudio === void 0 ? {} : { nativeAudio },
+    ...nativeAudioMissing ? { nativeAudioMissing } : {}
   };
 }
 async function listInputDevices(browser) {
@@ -1187,6 +1453,7 @@ async function listInputDevices(browser) {
 async function openStream(browser, source) {
   try {
     if (source.kind === "display") {
+      if (typeof browser.mediaDevices.getDisplayMedia !== "function") throw new CaptureError("unavailable");
       const stream = await browser.mediaDevices.getDisplayMedia({ video: true, audio: true });
       if (stream.getAudioTracks().length === 0) {
         for (const track of stream.getTracks()) track.stop();
@@ -1194,6 +1461,7 @@ async function openStream(browser, source) {
       }
       return stream;
     }
+    if (typeof browser.mediaDevices.getUserMedia !== "function") throw new CaptureError("unavailable");
     const microphone = source.kind === "microphone";
     return await browser.mediaDevices.getUserMedia({
       audio: {
@@ -1210,25 +1478,29 @@ async function openStream(browser, source) {
   }
 }
 async function startCapture(browser, source, onFrame, onEnded) {
+  if (source.kind === "display" && browser.nativeAudioMissing) throw new CaptureError("desktop-audio-unavailable");
   if (browser.nativeAudio !== void 0 && (source.kind === "display" || source.kind === "microphone" && source.deviceId === void 0)) {
     const level2 = (0, import_dsh_client_store3.createSnapshotStore)(0);
     let stopped2 = false;
-    const running = await browser.nativeAudio.start(source.kind === "display" ? "system" : "microphone", (frame) => {
-      if (stopped2) return;
-      level2.set(rms(new Int16Array(frame)));
-      onFrame(frame);
-    }, () => {
-      if (!stopped2) {
+    try {
+      const running = await browser.nativeAudio.start(source.kind === "display" ? "system" : "microphone", (frame) => {
+        if (stopped2) return;
+        level2.set(rms(new Int16Array(frame)));
+        onFrame(frame);
+      }, (error51) => {
+        if (stopped2) return;
         stopped2 = true;
-        onEnded();
-      }
-    });
-    return { level: level2, stop: () => {
-      if (!stopped2) {
-        stopped2 = true;
-        running.stop();
-      }
-    } };
+        onEnded(nativeCaptureError(error51));
+      });
+      return { level: level2, stop: () => {
+        if (!stopped2) {
+          stopped2 = true;
+          running.stop();
+        }
+      } };
+    } catch (error51) {
+      throw nativeCaptureError(error51);
+    }
   }
   const stream = await openStream(browser, source);
   const level = (0, import_dsh_client_store3.createSnapshotStore)(0);
@@ -1286,7 +1558,1748 @@ function rms(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
-// ../packages/ui-meeting/src/client/provider-choice.ts
+// packages/ui-meeting/src/client/meeting-download.ts
+function requestDownload(url2, fileName = "") {
+  const link = document.createElement("a");
+  link.href = url2;
+  link.download = fileName;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+  }
+}
+async function saveRecording(url2) {
+  const head = await fetch(url2, { method: "HEAD" });
+  if (!head.ok) throw new Error(`HTTP ${String(head.status)}`);
+  requestDownload(url2);
+}
+
+// packages/ui-meeting/src/client/SpeechSetup.tsx
+var import_react2 = require("react");
+var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// packages/asr/asr-cloud/src/catalog.ts
+var cloudSpeech = {
+  youdao: {
+    label: "\u7F51\u6613\u6709\u9053\u667A\u4E91",
+    fileLabel: "\u7F51\u6613\u6709\u9053\u667A\u4E91 \xB7 \u957F\u8BED\u97F3\u8F6C\u5199",
+    ref: "YOUDAO_ASR_CREDENTIALS",
+    console: "https://ai.youdao.com/console/",
+    fields: [{ id: "appId", label: "App ID", secret: false }, { id: "appSecret", label: "App Secret", secret: true }]
+  },
+  bailian: {
+    label: "\u963F\u91CC\u4E91\u767E\u70BC \xB7 Fun-ASR",
+    fileLabel: "\u963F\u91CC\u4E91\u767E\u70BC \xB7 Fun-ASR-Flash",
+    ref: "BAILIAN_ASR_CREDENTIALS",
+    console: "https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key",
+    fields: [{ id: "workspaceId", label: "Workspace ID\uFF08\u5317\u4EAC\uFF09", secret: false }, { id: "apiKey", label: "API Key", secret: true }]
+  },
+  tencent: {
+    label: "\u817E\u8BAF\u4E91\u8BED\u97F3\u8BC6\u522B",
+    fileLabel: "\u817E\u8BAF\u4E91 \xB7 \u5F55\u97F3\u6587\u4EF6\u8BC6\u522B\u6781\u901F\u7248",
+    ref: "TENCENT_ASR_CREDENTIALS",
+    console: "https://console.cloud.tencent.com/cam/capi",
+    activate: "https://console.cloud.tencent.com/asr",
+    account: "https://console.cloud.tencent.com/developer",
+    fields: [{ id: "appId", label: "AppID", secret: false }, { id: "secretId", label: "SecretID", secret: false }, { id: "secretKey", label: "SecretKey", secret: true }]
+  },
+  doubao: {
+    label: "\u8C46\u5305\u8BED\u97F3 \xB7 \u706B\u5C71\u5F15\u64CE",
+    fileLabel: "\u8C46\u5305\u8BED\u97F3 \xB7 \u5F55\u97F3\u6587\u4EF6\u8BC6\u522B\u6781\u901F\u7248",
+    ref: "VOLCENGINE_ASR_API_KEY",
+    console: "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default",
+    activate: "https://console.volcengine.com/speech/new/setting/activate?projectName=default",
+    fields: [{ id: "apiKey", label: "API Key", secret: true }]
+  }
+};
+function cloudSpeechSetup(id) {
+  return Object.hasOwn(cloudSpeech, id) ? cloudSpeech[id] : void 0;
+}
+function validCloudSpeechField(id, field, value) {
+  if (!value || /[\r\n]/u.test(value)) return false;
+  if (id === "bailian" && field === "workspaceId") return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(value);
+  if (id === "tencent" && field === "appId") return /^\d+$/u.test(value);
+  return true;
+}
+
+// packages/ui-meeting/src/client/meeting.module.css
+var css = '.UFtPkG_panel {\n  box-sizing: border-box;\n  height: 100%;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 12px;\n  padding: 12px;\n  font-size: 13px;\n  display: flex;\n  overflow: auto;\n}\n\n.UFtPkG_status {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_recordingDot {\n  corner-shape: round;\n  background: var(--dsw-alias-state-error-primary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_idleDot {\n  corner-shape: round;\n  background: var(--dsw-alias-label-tertiary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_muted {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.UFtPkG_ok {\n  color: #2e9e5b;\n}\n\n.UFtPkG_error {\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 6px;\n  margin: 0;\n  padding: 8px 10px;\n}\n\n.UFtPkG_group {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  margin: 0;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_legend {\n  color: var(--dsw-alias-label-secondary);\n  cursor: default;\n  padding: 0 4px;\n  font-size: 12px;\n}\n\n.UFtPkG_sourceLabel {\n  align-items: center;\n  gap: 8px;\n  display: flex;\n  position: relative;\n}\n\n.UFtPkG_sourceHelp {\n  border: 1px solid var(--dsw-alias-border-l2);\n  width: 24px;\n  height: 24px;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  background: none;\n  border-radius: 50%;\n}\n\n.UFtPkG_sourceHelp:hover, .UFtPkG_sourceHelp:focus-visible {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_sourceExplanation {\n  top: calc(100% + 4px);\n  z-index: 4;\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base, #fff);\n  max-width: min(270px, 100%);\n  color: var(--dsw-alias-label-primary);\n  pointer-events: none;\n  border-radius: 8px;\n  padding: 9px 11px;\n  font-size: 12px;\n  line-height: 1.55;\n  display: none;\n  position: absolute;\n  inset-inline-start: 0;\n  box-shadow: 0 6px 18px #0002;\n}\n\n.UFtPkG_sourceHelp:is(:hover, :focus-visible) + .UFtPkG_sourceExplanation:not([hidden]) {\n  display: block;\n}\n\n.UFtPkG_select, .UFtPkG_input {\n  box-sizing: border-box;\n  border: .5px solid var(--dsw-alias-border-l2);\n  width: 100%;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  border-radius: 6px;\n  padding: 6px 8px;\n}\n\n.UFtPkG_actions {\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_languageRow {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 6px;\n  display: flex;\n}\n\n.UFtPkG_languagePicker {\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  gap: 7px;\n  padding: 7px;\n  display: grid;\n}\n\n.UFtPkG_languagePicker input {\n  min-width: 0;\n  font: inherit;\n  color: inherit;\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: none;\n  border-radius: 5px;\n  padding: 5px 7px;\n}\n\n.UFtPkG_languagePicker ul {\n  max-height: 158px;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n  overflow: auto;\n}\n\n.UFtPkG_languagePicker button {\n  width: 100%;\n  color: inherit;\n  font: inherit;\n  text-align: left;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 5px;\n  justify-content: space-between;\n  gap: 8px;\n  padding: 5px 7px;\n  display: flex;\n}\n\n.UFtPkG_languagePicker button:hover, .UFtPkG_languagePicker button:focus-visible {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #7f7f7f1f);\n}\n\n.UFtPkG_languagePicker button small {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.UFtPkG_live {\n  flex-direction: column;\n  gap: 6px;\n  display: flex;\n}\n\n.UFtPkG_channel {\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_channelName {\n  min-width: 6em;\n  font-weight: 600;\n}\n\n.UFtPkG_meter {\n  flex: 1;\n  height: 8px;\n}\n\n.UFtPkG_partialLine {\n  color: var(--dsw-alias-label-secondary);\n  margin: 0;\n  font-style: italic;\n}\n\n.UFtPkG_keys {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_keyRow {\n  grid-template-columns: 1fr auto;\n  align-items: center;\n  gap: 6px 8px;\n  display: grid;\n}\n\n.UFtPkG_keyRow .UFtPkG_input {\n  grid-column: 1;\n}\n\n.UFtPkG_serviceHint {\n  color: var(--dsw-alias-label-secondary);\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.UFtPkG_speechForm {\n  flex-direction: column;\n  gap: 14px;\n  display: flex;\n}\n\n.UFtPkG_speechForm label {\n  gap: 6px;\n  display: grid;\n}\n\n.UFtPkG_speechForm a {\n  color: var(--dsw-alias-link);\n  text-underline-offset: 3px;\n}\n\n.UFtPkG_speechForm a + p {\n  margin-top: 5px;\n}\n\n.UFtPkG_speechForm button[type="submit"] {\n  align-self: flex-start;\n}\n\n.UFtPkG_view {\n  box-sizing: border-box;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 16px;\n  padding: 16px 20px 32px;\n  font-size: 14px;\n  line-height: 1.55;\n  display: flex;\n}\n\n.UFtPkG_emptyView {\n  min-height: 40vh;\n  color: var(--dsw-alias-label-secondary);\n  text-align: center;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  display: flex;\n}\n\n.UFtPkG_meeting {\n  flex-direction: column;\n  gap: 4px;\n  display: flex;\n}\n\n.UFtPkG_meetingHeader {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  align-items: flex-start;\n  gap: 8px;\n  margin-bottom: 8px;\n  padding-bottom: 6px;\n  font-size: 12px;\n  display: flex;\n}\n\n.UFtPkG_meetingDetails {\n  flex-wrap: wrap;\n  flex: 18em;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  display: flex;\n}\n\n.UFtPkG_meetingDownloads {\n  flex-wrap: wrap;\n  justify-content: flex-end;\n  gap: 6px;\n  margin-inline-start: auto;\n  display: flex;\n}\n\n.UFtPkG_player {\n  z-index: 2;\n  border: .5px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base, #fff);\n  border-radius: 10px;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin: -8px 0 0;\n  padding: 8px 10px;\n  display: flex;\n  position: sticky;\n  top: 0;\n}\n\n.UFtPkG_playerButton {\n  width: 32px;\n  height: 32px;\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  justify-content: center;\n  align-items: center;\n  padding: 0;\n  display: inline-flex;\n}\n\n.UFtPkG_playerButton:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_playerButton:disabled {\n  opacity: .4;\n  cursor: default;\n}\n\n.UFtPkG_playerPrimary {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n  border-radius: 50%;\n}\n\n.UFtPkG_playerPrimary:hover {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n}\n\n.UFtPkG_playerSeek {\n  min-width: 120px;\n  accent-color: var(--dsw-alias-label-primary);\n  flex: 160px;\n  margin: 0;\n}\n\n.UFtPkG_playerTime {\n  color: var(--dsw-alias-label-secondary);\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  font-size: 12px;\n}\n\n.UFtPkG_playerSelect {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 12em;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 4px 6px;\n  font-size: 12px;\n}\n\n.UFtPkG_playerRecording {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 100%;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  flex: none;\n  padding: 6px 8px;\n  font-size: 12px;\n  font-weight: 500;\n}\n\n.UFtPkG_playMeeting {\n  border: .5px solid var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  background: none;\n  border-radius: 6px;\n  padding: 2px 8px;\n  font-size: 12px;\n}\n\n.UFtPkG_playMeeting:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_meeting {\n  scroll-margin-top: 72px;\n}\n\n.UFtPkG_playerToggle {\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n  cursor: pointer;\n  align-items: center;\n  gap: 4px;\n  font-size: 12px;\n  display: inline-flex;\n}\n\n.UFtPkG_playerError {\n  color: var(--dsw-alias-state-error-primary, #c0392b);\n  overflow-wrap: anywhere;\n  flex-basis: 100%;\n  margin: 0;\n  font-size: 12px;\n}\n\n.UFtPkG_clockButton {\n  height: fit-content;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  justify-self: start;\n  padding: 0;\n}\n\n.UFtPkG_clockButton:hover {\n  color: var(--dsw-alias-label-primary);\n  text-decoration: underline;\n}\n\n.UFtPkG_sentence {\n  cursor: pointer;\n  border-radius: 3px;\n}\n\n.UFtPkG_sentence:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_sentenceActive, .UFtPkG_sentenceActive:hover {\n  color: #1f1f1f;\n  -webkit-box-decoration-break: clone;\n  box-decoration-break: clone;\n  background: #ffe9a8;\n}\n\n[data-playing="true"] {\n  scroll-margin: 72px 0 180px;\n}\n\n.UFtPkG_row, .UFtPkG_rowMe, .UFtPkG_rowPartial {\n  border-radius: 6px;\n  grid-template-columns: 4em 6em 1fr;\n  gap: 0 10px;\n  margin: 0;\n  padding: 4px 8px;\n  display: grid;\n}\n\n.UFtPkG_rowMe {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_rowPartial {\n  color: var(--dsw-alias-label-secondary);\n  font-style: italic;\n}\n\n.UFtPkG_clock {\n  color: var(--dsw-alias-label-tertiary);\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n}\n\n.UFtPkG_speaker {\n  font-weight: 600;\n}\n\n.UFtPkG_speakerMe {\n  --meeting-speaker-color: #2f6fed;\n}\n\n.UFtPkG_speaker1 {\n  --meeting-speaker-color: #c2410c;\n}\n\n.UFtPkG_speaker2 {\n  --meeting-speaker-color: #7c3aed;\n}\n\n.UFtPkG_speaker3 {\n  --meeting-speaker-color: #0f766e;\n}\n\n.UFtPkG_speaker4 {\n  --meeting-speaker-color: #be185d;\n}\n\n.UFtPkG_speakerMe, .UFtPkG_speaker1, .UFtPkG_speaker2, .UFtPkG_speaker3, .UFtPkG_speaker4 {\n  color: var(--meeting-speaker-color);\n}\n\nbody[data-ds-dark-theme] .UFtPkG_speakerMe {\n  --meeting-speaker-color: #82aaff;\n}\n\nbody[data-ds-dark-theme] .UFtPkG_speaker1 {\n  --meeting-speaker-color: #fb9a69;\n}\n\nbody[data-ds-dark-theme] .UFtPkG_speaker2 {\n  --meeting-speaker-color: #c4a5ff;\n}\n\nbody[data-ds-dark-theme] .UFtPkG_speaker3 {\n  --meeting-speaker-color: #62d9cc;\n}\n\nbody[data-ds-dark-theme] .UFtPkG_speaker4 {\n  --meeting-speaker-color: #f38abc;\n}\n\n.UFtPkG_text {\n  overflow-wrap: anywhere;\n}\n\n.UFtPkG_voiceCount {\n  color: var(--dsw-alias-label-secondary);\n  font-variant-numeric: tabular-nums;\n  margin-inline-start: 8px;\n  font-size: 11px;\n}\n\n.UFtPkG_voicePanel {\n  border-top: 1px solid var(--dsw-alias-border-l2);\n  gap: 10px;\n  margin-top: 12px;\n  padding-top: 10px;\n  display: grid;\n}\n\n.UFtPkG_voiceHint {\n  color: var(--dsw-alias-label-secondary);\n  overflow-wrap: anywhere;\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.55;\n}\n\n.UFtPkG_voiceLanguages {\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 6px;\n  display: grid;\n}\n\n.UFtPkG_voiceLanguage {\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  border-radius: 7px;\n  flex-wrap: wrap;\n  justify-content: space-between;\n  align-items: baseline;\n  gap: 2px 6px;\n  padding: 7px 8px;\n  display: flex;\n}\n\n.UFtPkG_voiceLanguage[aria-pressed="true"] {\n  border-color: var(--dsw-alias-link);\n  background: var(--dsw-alias-state-business-tertiary);\n  font-weight: 600;\n}\n\n.UFtPkG_voiceLanguage:focus-visible {\n  outline: 2px solid var(--dsw-alias-link);\n  outline-offset: 2px;\n}\n\n.UFtPkG_voiceLanguage:disabled {\n  cursor: default;\n}\n\n.UFtPkG_voiceLanguage small {\n  color: var(--dsw-alias-label-secondary);\n  font-size: 11px;\n  font-weight: 400;\n}\n\n.UFtPkG_voiceLanguage small[data-recorded="true"] {\n  color: var(--dsw-alias-link);\n}\n\n.UFtPkG_enrollScript {\n  border-inline-start: 2px solid var(--dsw-alias-link);\n  background: var(--dsw-alias-bg-module-platform);\n  color: var(--dsw-alias-label-primary);\n  overflow-wrap: anywhere;\n  border-radius: 7px;\n  margin: 0;\n  padding: 10px 12px;\n  line-height: 1.75;\n}\n\n.UFtPkG_voiceProgress {\n  width: 100%;\n  height: 5px;\n  accent-color: var(--dsw-alias-link);\n}\n\n.UFtPkG_voicePanel .UFtPkG_actions {\n  flex-wrap: wrap;\n}\n';
+if (typeof document !== "undefined") {
+  const tag = document.createElement("style");
+  tag.dataset.plugin = "dsh-meeting-mode";
+  tag.textContent = css;
+  document.head.appendChild(tag);
+}
+var meeting_default = { "actions": "UFtPkG_actions", "channel": "UFtPkG_channel", "channelName": "UFtPkG_channelName", "clock": "UFtPkG_clock", "clockButton": "UFtPkG_clockButton", "emptyView": "UFtPkG_emptyView", "enrollScript": "UFtPkG_enrollScript", "error": "UFtPkG_error", "group": "UFtPkG_group", "idleDot": "UFtPkG_idleDot", "input": "UFtPkG_input", "keyRow": "UFtPkG_keyRow", "keys": "UFtPkG_keys", "languagePicker": "UFtPkG_languagePicker", "languageRow": "UFtPkG_languageRow", "legend": "UFtPkG_legend", "live": "UFtPkG_live", "meeting": "UFtPkG_meeting", "meetingDetails": "UFtPkG_meetingDetails", "meetingDownloads": "UFtPkG_meetingDownloads", "meetingHeader": "UFtPkG_meetingHeader", "meter": "UFtPkG_meter", "muted": "UFtPkG_muted", "ok": "UFtPkG_ok", "panel": "UFtPkG_panel", "partialLine": "UFtPkG_partialLine", "playMeeting": "UFtPkG_playMeeting", "player": "UFtPkG_player", "playerButton": "UFtPkG_playerButton", "playerError": "UFtPkG_playerError", "playerPrimary": "UFtPkG_playerPrimary", "playerRecording": "UFtPkG_playerRecording", "playerSeek": "UFtPkG_playerSeek", "playerSelect": "UFtPkG_playerSelect", "playerTime": "UFtPkG_playerTime", "playerToggle": "UFtPkG_playerToggle", "recordingDot": "UFtPkG_recordingDot", "row": "UFtPkG_row", "rowMe": "UFtPkG_rowMe", "rowPartial": "UFtPkG_rowPartial", "select": "UFtPkG_select", "sentence": "UFtPkG_sentence", "sentenceActive": "UFtPkG_sentenceActive", "serviceHint": "UFtPkG_serviceHint", "sourceExplanation": "UFtPkG_sourceExplanation", "sourceHelp": "UFtPkG_sourceHelp", "sourceLabel": "UFtPkG_sourceLabel", "speaker": "UFtPkG_speaker", "speaker1": "UFtPkG_speaker1", "speaker2": "UFtPkG_speaker2", "speaker3": "UFtPkG_speaker3", "speaker4": "UFtPkG_speaker4", "speakerMe": "UFtPkG_speakerMe", "speechForm": "UFtPkG_speechForm", "status": "UFtPkG_status", "text": "UFtPkG_text", "view": "UFtPkG_view", "voiceCount": "UFtPkG_voiceCount", "voiceHint": "UFtPkG_voiceHint", "voiceLanguage": "UFtPkG_voiceLanguage", "voiceLanguages": "UFtPkG_voiceLanguages", "voicePanel": "UFtPkG_voicePanel", "voiceProgress": "UFtPkG_voiceProgress" };
+
+// packages/ui-meeting/src/client/SpeechSetup.tsx
+var import_jsx_runtime2 = require("react/jsx-runtime");
+var CONSOLES = {
+  xai: "https://console.x.ai/",
+  assemblyai: "https://www.assemblyai.com/dashboard"
+};
+var SINGLE_KEY = [{ id: "apiKey", secret: true }];
+function SpeechServicePickers({ services, openSetup, disabled, t }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, { children: ["recognition", "refine"].map((kind) => {
+    const label = t(kind === "recognition" ? "provider" : "refineProvider");
+    const chosen = kind === "recognition" ? services.recognitionId : services.refineId;
+    const providers = services.providers.filter((provider) => kind !== "refine" || provider.fileLabel !== void 0);
+    const available = providers.filter((provider) => services.states[provider.credentialRef]?.configured === true);
+    const unconfigured = providers.filter((provider) => services.states[provider.credentialRef]?.configured !== true);
+    const providerLabel = (provider) => kind === "refine" ? provider.fileLabel : provider.label;
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("fieldset", { className: meeting_default.group, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("legend", { className: meeting_default.legend, children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("select", { className: meeting_default.select, "aria-label": label, value: chosen, disabled: disabled || services.loading || services.failed, onChange: (event) => {
+        const value = event.currentTarget.value;
+        const provider = unconfigured.find((item) => `setup:${item.id}` === value);
+        if (provider !== void 0) openSetup(kind, provider.id);
+        else if (available.some((item) => item.id === value)) services.select(kind, value);
+      }, children: [
+        chosen === "" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", disabled: true, children: t(services.loading ? "speechLoading" : "keyMissing") }),
+        available.map((provider) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: provider.id, children: providerLabel(provider) }, provider.id)),
+        !services.loading && !services.failed && unconfigured.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("optgroup", { label: t("speechSetupTitle"), children: unconfigured.map((provider) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: `setup:${provider.id}`, children: providerLabel(provider) }, provider.id)) })
+      ] }),
+      chosen === "" && !services.loading && !services.failed && providers.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.serviceHint, children: t("speechSetupPickerHint") })
+    ] }, kind);
+  }) });
+}
+function SpeechSetup({ services, selection, close, t }) {
+  const providers = services.providers.filter((item) => selection.kind !== "refine" || item.fileLabel !== void 0);
+  const [id, setId] = (0, import_react2.useState)(selection.providerId ?? providers.find((item) => services.states[item.credentialRef]?.configured !== true)?.id ?? providers[0]?.id);
+  const provider = providers.find((item) => item.id === id) ?? providers[0];
+  const [busy, setBusy] = (0, import_react2.useState)(false);
+  const [failed, setFailed] = (0, import_react2.useState)(false);
+  const [invalid, setInvalid] = (0, import_react2.useState)(false);
+  const submitting = (0, import_react2.useRef)(false);
+  const status = provider === void 0 ? void 0 : services.states[provider.credentialRef];
+  const cloud = provider === void 0 ? void 0 : cloudSpeechSetup(provider.id);
+  const fields = cloud?.fields ?? SINGLE_KEY;
+  const consoleUrl = provider === void 0 ? void 0 : cloud?.console ?? CONSOLES[provider.id];
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.Modal, { open: true, title: t("speechSetupTitle"), closeLabel: t("speechSetupClose"), onClose: () => {
+    if (!submitting.current) close();
+  }, children: services.loading ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "status", children: t("speechLoading") }) : services.failed ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "alert", children: t("speechLookupFailed") }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.Button, { type: "button", variant: "outline", onClick: services.retry, children: t("reconnect") })
+  ] }) : provider === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { children: t("speechUnavailable") }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("form", { className: meeting_default.speechForm, onSubmit: (event) => {
+    event.preventDefault();
+    if (submitting.current || status?.writable === false) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const values = fields.map(({ id: id2 }) => [id2, String(data.get(id2) ?? "").trim()]);
+    if (values.some(([field, value]) => !validCloudSpeechField(provider.id, field, value))) {
+      setInvalid(true);
+      return;
+    }
+    const key = values.length === 1 ? values[0][1] : JSON.stringify(Object.fromEntries(values));
+    submitting.current = true;
+    setBusy(true);
+    setFailed(false);
+    setInvalid(false);
+    void services.save(provider, key, selection.kind).then((saved) => {
+      if (!saved) {
+        setFailed(true);
+        return;
+      }
+      form.reset();
+      close();
+    }, () => {
+      setFailed(true);
+    }).finally(() => {
+      submitting.current = false;
+      setBusy(false);
+    });
+  }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { children: [
+      t("speechVendor"),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("select", { className: meeting_default.select, value: provider.id, disabled: busy, onChange: (event) => {
+        setFailed(false);
+        setInvalid(false);
+        setId(event.currentTarget.value);
+      }, children: providers.map((item) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: item.id, children: item.label }, item.id)) })
+    ] }),
+    consoleUrl && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("a", { href: consoleUrl, target: "_blank", rel: "noopener noreferrer", children: t("speechVendorConsole", { provider: provider.label }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.serviceHint, children: t(cloud ? "speechCloudSteps" : "speechVendorSteps") }),
+      cloud && "activate" in cloud && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: meeting_default.actions, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("a", { href: cloud.activate, target: "_blank", rel: "noopener noreferrer", children: t("speechActivate") }),
+        "account" in cloud && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("a", { href: cloud.account, target: "_blank", rel: "noopener noreferrer", children: t("speechAccountAppId") })
+      ] })
+    ] }),
+    fields.map((field) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { children: [
+      "label" in field ? field.label : t("speechKeyLabel"),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "input",
+        {
+          name: field.id,
+          className: meeting_default.input,
+          type: field.secret ? "password" : "text",
+          autoComplete: "off",
+          spellCheck: false,
+          placeholder: cloud ? void 0 : t("keyPlaceholder", { ref: provider.credentialRef }),
+          disabled: busy || status?.writable === false,
+          required: true
+        }
+      )
+    ] }, field.id)),
+    status?.writable === false ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.serviceHint, children: t("speechKeyReadOnly") }) : status?.configured && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.serviceHint, children: t("keyConfigured") }),
+    failed && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.error, role: "alert", children: t("speechSaveFailed") }),
+    invalid && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.error, role: "alert", children: t("speechFieldsInvalid") }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.Button, { type: "submit", variant: "primary", disabled: busy || status?.writable === false, children: t(busy ? "speechSaving" : "speechSave") })
+  ] }, provider.id) });
+}
+
+// packages/ui-meeting/src/client/MeetingLanguages.tsx
+var import_react3 = require("react");
+var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// packages/asr/asr/src/languages.ts
+var BASIC_SPEECH_LANGUAGES = ["en", "zh"];
+function isSpeechLanguage(value) {
+  return typeof value === "string" && /^(?:auto|[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*)$/u.test(value) && value.length <= 32;
+}
+function chooseSpeechLanguage(supported, preference, fallback) {
+  return [preference, fallback, "auto", ...supported].find(
+    (code) => code !== void 0 && supported.includes(code)
+  );
+}
+
+// packages/ui-meeting/src/client/MeetingLanguages.tsx
+var import_jsx_runtime3 = require("react/jsx-runtime");
+var BASE = ["auto", "en", "zh"];
+var LANGUAGE_KEY = "dsh-meeting:language";
+var ADDED_KEY = "dsh-meeting:added-languages";
+function rememberedLanguage() {
+  try {
+    const code = globalThis.localStorage?.getItem(LANGUAGE_KEY);
+    return isSpeechLanguage(code) ? code : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function rememberLanguage(code) {
+  try {
+    globalThis.localStorage?.setItem(LANGUAGE_KEY, code);
+  } catch {
+  }
+}
+function rememberedAdditions() {
+  try {
+    const stored = JSON.parse(globalThis.localStorage?.getItem(ADDED_KEY) ?? "[]");
+    return Array.isArray(stored) ? [...new Set(stored.filter(isSpeechLanguage))].filter((code) => !BASE.includes(code)) : [];
+  } catch {
+    return [];
+  }
+}
+var searchKey = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+function MeetingLanguages({ supported, selected, choose, disabled, configured, t }) {
+  const [added, setAdded] = (0, import_react3.useState)(rememberedAdditions);
+  const [open, setOpen] = (0, import_react3.useState)(false);
+  const [query, setQuery] = (0, import_react3.useState)("");
+  const listId = (0, import_react3.useId)();
+  const locale = t("language") === "\u8BED\u8A00" ? "zh-CN" : "en";
+  const names = new Intl.DisplayNames(locale, { type: "language" });
+  const english = new Intl.DisplayNames("en", { type: "language" });
+  const label = (code) => code === "auto" ? t("language_auto") : code === "en" ? t("language_en") : code === "zh" ? t("language_zh") : names.of(code) ?? code;
+  const pinned = [.../* @__PURE__ */ new Set([...BASE, ...added.filter((code) => supported.includes(code)), ...selected ? [selected] : []])];
+  const available = supported.filter((code) => !pinned.includes(code));
+  const search = searchKey(query);
+  const shortSearch = /^[a-z]{2,3}$/u.test(search);
+  const matches = (value) => shortSearch ? searchKey(value).startsWith(search) : searchKey(value).includes(search);
+  const matching = available.map((code) => ({
+    code,
+    title: label(code),
+    native: new Intl.DisplayNames(code, { type: "language" }).of(code) ?? code
+  })).filter(({ code, title, native }) => [code, title, native, english.of(code) ?? code].some(matches)).sort((left, right) => left.title.localeCompare(right.title, locale));
+  function add(code) {
+    if (!available.includes(code)) return;
+    const next = [...added, code];
+    setAdded(next);
+    try {
+      globalThis.localStorage?.setItem(ADDED_KEY, JSON.stringify(next));
+    } catch {
+    }
+    choose(code);
+    setOpen(false);
+    setQuery("");
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("fieldset", { className: meeting_default.group, disabled: disabled || !configured, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("legend", { className: meeting_default.legend, children: t("language") }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: meeting_default.languageRow, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: meeting_default.languageRow, role: "radiogroup", "aria-label": t("language"), children: pinned.map((code) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        import_dsh_client_ui_primitives2.Button,
+        {
+          size: "sm",
+          variant: selected === code ? "primary" : "outline",
+          role: "radio",
+          "aria-checked": selected === code,
+          disabled: !supported.includes(code),
+          title: supported.includes(code) ? void 0 : t("languageUnsupported"),
+          onClick: () => choose(code),
+          children: label(code)
+        },
+        code
+      )) }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        import_dsh_client_ui_primitives2.Button,
+        {
+          size: "sm",
+          variant: "outline",
+          "aria-expanded": open && available.length > 0,
+          "aria-controls": listId,
+          disabled: available.length === 0,
+          title: available.length === 0 ? t("languageNoMore") : void 0,
+          onClick: () => {
+            setOpen((value) => !value);
+            setQuery("");
+          },
+          children: [
+            "+ ",
+            t("languageAdd")
+          ]
+        }
+      )
+    ] }),
+    !configured && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { className: meeting_default.muted, children: t("languagePickProvider") }),
+    configured && supported.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { className: meeting_default.muted, children: t("languageNoOptions") }),
+    configured && selected === "auto" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { className: meeting_default.muted, children: t("languageAutoHint") }),
+    open && available.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      "div",
+      {
+        id: listId,
+        className: meeting_default.languagePicker,
+        onKeyDown: (event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setOpen(false);
+          }
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            "input",
+            {
+              autoFocus: true,
+              type: "search",
+              "aria-label": t("languageSearch"),
+              placeholder: t("languageSearch"),
+              value: query,
+              onChange: (event) => setQuery(event.currentTarget.value)
+            }
+          ),
+          matching.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { className: meeting_default.muted, role: "status", children: t("languageNoMatch") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("ul", { children: matching.map(({ code, title }) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("li", { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("button", { type: "button", onClick: () => add(code), children: [
+            title,
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("small", { children: code })
+          ] }) }, code)) })
+        ]
+      }
+    )
+  ] });
+}
+
+// packages/ui-meeting/src/client/MeetingTab.tsx
+var import_jsx_runtime4 = require("react/jsx-runtime");
+var FRAMES_PER_SECOND = 10;
+var ENROLL_SECONDS = 12;
+var ENROLL_FRAME_COUNT = ENROLL_SECONDS * FRAMES_PER_SECOND;
+function captureMessage(t, error51) {
+  if (error51 instanceof CaptureError) {
+    switch (error51.code) {
+      case "permission":
+        return t("capturePermission");
+      case "noAudio":
+        return t("captureNoAudio");
+      case "unavailable":
+        return t("captureUnavailable");
+      case "desktop-audio-unavailable":
+        return t("captureDesktopUnavailable");
+      case "system-audio-permission":
+        return t("captureSystemAudioPermission");
+      case "screen-recording-permission":
+        return t("captureScreenPermission");
+      case "microphone-permission":
+        return t("captureMicrophonePermission");
+    }
+  }
+  return error51 instanceof Error ? error51.message : String(error51);
+}
+function sharedAudioChoice(browser) {
+  try {
+    const media = browser();
+    if (media.nativeAudio !== void 0 || media.nativeAudioMissing) return "othersSystem";
+    if (typeof media.mediaDevices.getDisplayMedia === "function") return "othersDisplay";
+  } catch {
+  }
+  return void 0;
+}
+function AudioSourceHelp({ label, text, children }) {
+  const id = (0, import_react4.useId)();
+  const [dismissed, setDismissed] = (0, import_react4.useState)(false);
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.sourceLabel, children: [
+    children,
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      "button",
+      {
+        type: "button",
+        className: meeting_default.sourceHelp,
+        "aria-label": label,
+        "aria-describedby": id,
+        onMouseLeave: () => setDismissed(false),
+        onBlur: () => setDismissed(false),
+        onKeyDown: (event) => {
+          if (event.key === "Escape") setDismissed(true);
+        },
+        children: "?"
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.sourceExplanation, role: "tooltip", id, hidden: dismissed, children: text })
+  ] });
+}
+function MeetingTab({ useMeetingState, view, browser, speechServices, openSpeechSetup, t }) {
+  const state = useMeetingState((value) => value);
+  const sharedAudio = sharedAudioChoice(browser);
+  const [micEnabled, setMicEnabled] = (0, import_react4.useState)(true);
+  const [micDevice, setMicDevice] = (0, import_react4.useState)("");
+  const [othersEnabled, setOthersEnabled] = (0, import_react4.useState)(sharedAudio !== void 0);
+  const [othersMode, setOthersMode] = (0, import_react4.useState)("display");
+  const [othersDevice, setOthersDevice] = (0, import_react4.useState)("");
+  const [voiceprints, setVoiceprints] = (0, import_react4.useState)();
+  const [voiceBusy, setVoiceBusy] = (0, import_react4.useState)(false);
+  const [language, setLanguage] = (0, import_react4.useState)(rememberedLanguage);
+  const [devices, setDevices] = (0, import_react4.useState)([]);
+  const [captureError, setCaptureError] = (0, import_react4.useState)(void 0);
+  const captures = (0, import_react4.useRef)(/* @__PURE__ */ new Map());
+  const generation = (0, import_react4.useRef)(0);
+  const acquiring = (0, import_react4.useRef)(false);
+  const [preparing, setPreparing] = (0, import_react4.useState)(false);
+  const [levels, setLevels] = (0, import_react4.useState)({});
+  (0, import_react4.useEffect)(() => view.mount(), [view]);
+  (0, import_react4.useEffect)(() => {
+    void view.loadEnvironment();
+  }, [view]);
+  (0, import_react4.useEffect)(() => {
+    let cancelled = false;
+    void view.voiceprintStatus().then((status2) => {
+      if (cancelled) return;
+      setVoiceprints((previous) => ({
+        legacy: status2.legacy,
+        zh: status2.zh || previous?.zh === true,
+        en: status2.en || previous?.en === true
+      }));
+    }, () => {
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [view]);
+  (0, import_react4.useEffect)(() => {
+    let media;
+    try {
+      media = browser();
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    void listInputDevices(media).then((found) => {
+      if (!cancelled) setDevices(found);
+    }, () => {
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [browser]);
+  const environment = state.environment;
+  const chosenProvider = speechServices.recognitionId;
+  const chosenRefineProvider = speechServices.refineId;
+  const provider = speechServices.providers.find((item) => item.id === chosenProvider);
+  const supportedLanguages = chosenProvider ? provider?.languages ?? BASIC_SPEECH_LANGUAGES : [];
+  const chosenLanguage = chooseSpeechLanguage(supportedLanguages, language, environment?.defaultLanguage ?? "en");
+  const refineProvider = speechServices.providers.find((item) => item.id === chosenRefineProvider);
+  const refineSupportsLanguage = chosenLanguage === void 0 || (refineProvider?.fileLanguages ?? BASIC_SPEECH_LANGUAGES).includes(chosenLanguage);
+  const startRefineProvider = refineSupportsLanguage && chosenRefineProvider ? chosenRefineProvider : null;
+  const stopCaptures = (0, import_react4.useCallback)(() => {
+    generation.current += 1;
+    for (const capture2 of captures.current.values()) capture2.stop();
+    captures.current.clear();
+    setLevels({});
+  }, []);
+  (0, import_react4.useEffect)(() => {
+    if (state.phase === "stopped" || state.phase === "failed" || state.phase === "stopping") stopCaptures();
+  }, [state.phase, stopCaptures]);
+  (0, import_react4.useEffect)(() => () => {
+    stopCaptures();
+  }, [stopCaptures]);
+  const capture = (0, import_react4.useCallback)(async (source, target) => {
+    const attempt = generation.current;
+    let media;
+    try {
+      media = browser();
+    } catch (error52) {
+      setCaptureError(t("captureFailed", { source: t(source), message: captureMessage(t, error52) }));
+      return false;
+    }
+    try {
+      const running = await startCapture(media, target, (frame) => {
+        view.send(source, frame);
+      }, (error52) => {
+        captures.current.get(source)?.stop();
+        captures.current.delete(source);
+        setLevels((current) => ({ ...current, [source]: 0 }));
+        setCaptureError(error52 === void 0 ? t("captureEnded", { source: t(source) }) : t("captureFailed", { source: t(source), message: captureMessage(t, error52) }));
+      });
+      if (attempt !== generation.current) {
+        running.stop();
+        return false;
+      }
+      captures.current.get(source)?.stop();
+      const unsubscribe = running.level.subscribe(() => {
+        setLevels((current) => ({ ...current, [source]: running.level.getSnapshot() }));
+      });
+      captures.current.set(source, { level: running.level, stop: () => {
+        unsubscribe();
+        running.stop();
+      } });
+      void listInputDevices(media).then((found) => {
+        if (attempt === generation.current) setDevices(found);
+      }, () => {
+      });
+      return true;
+    } catch (error52) {
+      setCaptureError(t("captureFailed", { source: t(source), message: captureMessage(t, error52) }));
+      return false;
+    }
+  }, [browser, t, view]);
+  const start = (0, import_react4.useCallback)(async () => {
+    if (acquiring.current || voiceBusy || chosenProvider === "" || chosenLanguage === void 0) return;
+    acquiring.current = true;
+    setPreparing(true);
+    const attempt = generation.current;
+    try {
+      setCaptureError(void 0);
+      const sources = { mic: micEnabled, others: othersEnabled };
+      if (sources.mic && !await capture("mic", { kind: "microphone", ...micDevice === "" ? {} : { deviceId: micDevice } })) return;
+      if (sources.others && !await capture("others", othersMode === "display" ? { kind: "display" } : { kind: "device", deviceId: othersDevice })) {
+        stopCaptures();
+        return;
+      }
+      await view.start({ provider: chosenProvider, language: chosenLanguage, sources, refineProvider: startRefineProvider });
+      if (attempt !== generation.current) await view.stop();
+      if (view.state.getSnapshot().phase !== "recording") stopCaptures();
+    } finally {
+      acquiring.current = false;
+      setPreparing(false);
+    }
+  }, [
+    capture,
+    chosenLanguage,
+    chosenProvider,
+    startRefineProvider,
+    micDevice,
+    micEnabled,
+    othersDevice,
+    othersEnabled,
+    othersMode,
+    stopCaptures,
+    view,
+    voiceBusy
+  ]);
+  const stop = (0, import_react4.useCallback)(async () => {
+    stopCaptures();
+    await view.stop();
+  }, [stopCaptures, view]);
+  const changeSource = (source, target, accept) => {
+    if (state.phase !== "recording") {
+      accept();
+      return;
+    }
+    if (acquiring.current) return;
+    acquiring.current = true;
+    setPreparing(true);
+    setCaptureError(void 0);
+    void capture(source, target).then((success2) => {
+      if (success2) accept();
+    }).finally(() => {
+      acquiring.current = false;
+      setPreparing(false);
+    });
+  };
+  const busy = preparing || state.phase === "starting" || state.phase === "stopping";
+  const recording = state.phase === "recording";
+  const canStart = !busy && !voiceBusy && !recording && chosenProvider !== "" && chosenLanguage !== void 0 && (micEnabled || othersEnabled);
+  const issue2 = state.issue;
+  const error51 = issue2 === void 0 ? state.error : issue2 === "providerFailed" ? t("providerFailed", { message: state.error ?? "" }) : t(issue2);
+  const busyStatus = t(state.phase === "starting" ? "starting" : state.phase === "stopping" ? "stopping" : "capturePreparing");
+  const status = recording ? t("recording") : busy ? busyStatus : state.phase === "stopped" ? t("stopped") : t("idle");
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("section", { className: meeting_default.panel, "data-meeting-tab": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.status, role: "status", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: recording ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: status }),
+      state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.muted, children: t("segments", { count: String(state.info.segments) }) }),
+      !state.connected && state.phase !== "idle" && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", size: "sm", onClick: () => {
+        view.reconnect();
+      }, children: t("reconnect") })
+    ] }),
+    (error51 !== void 0 || captureError !== void 0) && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.error, role: "alert", children: captureError ?? error51 }),
+    !recording && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("hint") }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("fieldset", { className: meeting_default.group, disabled: busy, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("legend", { className: meeting_default.legend, children: t("sources") }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AudioSourceHelp, { label: t("audioSourceHelp", { source: t("roomMic") }), text: t("microphoneHelp"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Checkbox, { disabled: recording, checked: micEnabled, onChange: setMicEnabled, label: t("roomMic") }) }),
+      micEnabled && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("select", { className: meeting_default.select, "aria-label": t("micDevice"), value: micDevice, onChange: (event) => {
+        const deviceId = event.target.value;
+        changeSource("mic", { kind: "microphone", ...deviceId === "" ? {} : { deviceId } }, () => {
+          setMicDevice(deviceId);
+        });
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: "", children: t("micDefault") }),
+        devices.map((device) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: device.deviceId, children: device.label }, device.deviceId))
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(AudioSourceHelp, { label: t("audioSourceHelp", { source: t("others") }), text: t("systemAudioHelp"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Checkbox, { disabled: recording, checked: othersEnabled, onChange: setOthersEnabled, label: t("others") }) }),
+      othersEnabled && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("select", { className: meeting_default.select, "aria-label": t("others"), value: othersMode, onChange: (event) => {
+        const mode = event.target.value;
+        changeSource("others", mode === "display" ? { kind: "display" } : { kind: "device", deviceId: othersDevice }, () => {
+          setOthersMode(mode);
+        });
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: "display", children: t(sharedAudio ?? "othersDisplay") }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: "device", children: t("othersDevice") })
+      ] }),
+      othersEnabled && othersMode === "device" && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("select", { className: meeting_default.select, "aria-label": t("othersDevice"), value: othersDevice, onChange: (event) => {
+        const deviceId = event.target.value;
+        changeSource("others", { kind: "device", deviceId }, () => {
+          setOthersDevice(deviceId);
+        });
+      }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: "", children: t("micDefault") }),
+        devices.map((device) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("option", { value: device.deviceId, children: device.label }, device.deviceId))
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, role: "status", children: t(environment?.voiceprintProviderId !== void 0 && (voiceprints?.legacy || voiceprints?.zh || voiceprints?.en) ? "voiceMatchMode" : "allAsOther") })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(SpeechServicePickers, { services: speechServices, openSetup: openSpeechSetup, disabled: busy || recording, t }),
+    speechServices.failed && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { role: "alert", children: t("speechLookupFailed") }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      MeetingLanguages,
+      {
+        supported: supportedLanguages,
+        selected: chosenLanguage,
+        disabled: busy || recording,
+        configured: chosenProvider !== "",
+        choose: (code) => {
+          setLanguage(code);
+          rememberLanguage(code);
+        },
+        t
+      }
+    ),
+    chosenRefineProvider !== "" && !refineSupportsLanguage && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { className: meeting_default.muted, children: t("languageRefineUnavailable") }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.actions, children: [
+      recording ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "primary", onClick: () => {
+        void stop();
+      }, children: t("stop") }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "primary", disabled: !canStart, onClick: () => {
+        void start();
+      }, children: busy ? busyStatus : t("start") }),
+      state.phase === "stopped" && state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", onClick: () => {
+        if (chosenRefineProvider === "") openSpeechSetup("refine");
+        else void view.refine(void 0, chosenRefineProvider);
+      }, children: t("refineButton") })
+    ] }),
+    state.phase === "stopped" && state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("refineHint") }),
+    recording && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.live, children: [
+      ["mic", "others"].filter((source) => state.info?.sources[source]).map((source) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.channel, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.channelName, children: t(source) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: meeting_default.muted, children: [
+          t("uplink"),
+          ": ",
+          t(uplinkKey(state.uplinks[source]))
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("meter", { className: meeting_default.meter, min: 0, max: 1, value: levels[source] ?? 0, "aria-label": t("level") })
+      ] }, source)),
+      state.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { className: meeting_default.partialLine, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.speaker, children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
+        " ",
+        partial2.text
+      ] }, partial2.source)),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("hint") })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", size: "sm", disabled: busy || recording, onClick: () => openSpeechSetup(), children: t("speechManageKeys") }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(RecordingsSection, { view, phase: state.phase, t }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      VoiceEnrollSection,
+      {
+        view,
+        browser,
+        providerId: environment?.voiceprintProviderId,
+        micDevice,
+        status: voiceprints,
+        defaultLanguage: chosenLanguage === "zh" ? "zh" : "en",
+        disabled: busy || recording,
+        onEnrolled: (sample) => setVoiceprints((previous) => ({ ...previous ?? { legacy: false, zh: false, en: false }, [sample]: true })),
+        onBusy: setVoiceBusy,
+        t
+      }
+    )
+  ] });
+}
+var pad2 = (value) => String(value).padStart(2, "0");
+function formatDuration(ms) {
+  const total = Math.round(ms / 1e3);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const seconds = pad2(total % 60);
+  return hours > 0 ? `${String(hours)}:${pad2(minutes)}:${seconds}` : `${String(minutes)}:${seconds}`;
+}
+function RecordingsSection({ view, phase, t }) {
+  const [recordings, setRecordings] = (0, import_react4.useState)(void 0);
+  const [notice, setNotice] = (0, import_react4.useState)(void 0);
+  const reload = phase === "stopped" || phase === "idle" || phase === "failed";
+  (0, import_react4.useEffect)(() => {
+    if (!reload) return void 0;
+    let cancelled = false;
+    void view.recordings().then((list) => {
+      if (!cancelled) setRecordings(list);
+    }, () => {
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload, view]);
+  if (recordings === void 0) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { className: meeting_default.keys, open: recordings.length > 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("summary", { className: meeting_default.legend, children: t("recordings") }),
+    recordings.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("recordingsEmpty") }),
+    recordings.map((recording) => {
+      const when = new Date(recording.startedAt);
+      return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.keyRow, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: meeting_default.channelName, children: [
+          t("recordingWhen", { m: String(when.getMonth() + 1), d: String(when.getDate()), HH: pad2(when.getHours()), mm: pad2(when.getMinutes()) }),
+          " \xB7 ",
+          formatDuration(recording.durationMs),
+          " \xB7 ",
+          (recording.bytes / 1e6).toFixed(1),
+          " MB"
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", size: "sm", onClick: () => {
+          setNotice(void 0);
+          void saveRecording(view.recordingUrl(recording.meetingId)).catch((error51) => {
+            setNotice(t("recordingFailed", { message: error51 instanceof Error ? error51.message : String(error51) }));
+          });
+        }, children: t("recordingDownload") })
+      ] }, recording.meetingId);
+    }),
+    notice !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, role: "alert", children: notice })
+  ] });
+}
+function pcm16ToBase64(frames) {
+  const total = frames.reduce((sum, frame) => sum + frame.byteLength, 0);
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const frame of frames) {
+    bytes.set(new Uint8Array(frame), offset);
+    offset += frame.byteLength;
+  }
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function VoiceEnrollSection({ view, browser, providerId, micDevice, status, defaultLanguage, disabled, onEnrolled, onBusy, t }) {
+  const [recording, setRecording] = (0, import_react4.useState)(false);
+  const [saving, setSaving] = (0, import_react4.useState)(false);
+  const [language, setLanguage] = (0, import_react4.useState)();
+  const [drafts, setDrafts] = (0, import_react4.useState)({});
+  const [elapsed, setElapsed] = (0, import_react4.useState)(0);
+  const [notice, setNotice] = (0, import_react4.useState)();
+  const active = (0, import_react4.useRef)(void 0);
+  const voiceLanguageId = (0, import_react4.useId)();
+  const selected = language ?? defaultLanguage;
+  const draft = drafts[selected];
+  const enrolled = status?.[selected] === true;
+  const count = Number(status?.zh === true) + Number(status?.en === true);
+  (0, import_react4.useEffect)(() => () => {
+    const run = active.current;
+    active.current = void 0;
+    run?.stop?.();
+    run?.finish();
+    if (run) onBusy(false);
+  }, [onBusy]);
+  async function record2() {
+    if (active.current || saving || disabled || providerId === void 0) return;
+    setNotice(void 0);
+    let media;
+    try {
+      media = browser();
+    } catch (error51) {
+      setNotice({ language: selected, text: t("enrollFailed", { message: captureMessage(t, error51) }) });
+      return;
+    }
+    setLanguage(selected);
+    setDrafts((previous) => ({ ...previous, [selected]: void 0 }));
+    setRecording(true);
+    onBusy(true);
+    setElapsed(0);
+    const chunks = [];
+    let resolve;
+    const promise2 = new Promise((finish) => {
+      resolve = finish;
+    });
+    const run = { finish: resolve };
+    active.current = run;
+    let captureError;
+    try {
+      const running = await startCapture(media, { kind: "microphone", ...micDevice === "" ? {} : { deviceId: micDevice } }, (frame) => {
+        if (active.current !== run || chunks.length >= ENROLL_FRAME_COUNT) return;
+        chunks.push(frame);
+        if (chunks.length % FRAMES_PER_SECOND === 0) setElapsed(chunks.length / FRAMES_PER_SECOND);
+        if (chunks.length === ENROLL_FRAME_COUNT) resolve();
+      }, (error51) => {
+        captureError = error51;
+        resolve();
+      });
+      if (active.current !== run) {
+        running.stop();
+        return;
+      }
+      run.stop = () => running.stop();
+      await promise2;
+      if (active.current !== run) return;
+      if (chunks.length === ENROLL_FRAME_COUNT) setDrafts((previous) => ({ ...previous, [selected]: chunks }));
+      else setNotice({ language: selected, text: captureError === void 0 ? t("captureEnded", { source: t("mic") }) : t("enrollFailed", { message: captureMessage(t, captureError) }) });
+    } catch (error51) {
+      if (active.current === run) setNotice({ language: selected, text: t("enrollFailed", { message: captureMessage(t, error51) }) });
+    } finally {
+      if (active.current === run) {
+        active.current = void 0;
+        run.stop?.();
+        setRecording(false);
+        onBusy(false);
+      }
+    }
+  }
+  function cancel() {
+    const run = active.current;
+    if (!run) return;
+    active.current = void 0;
+    run.stop?.();
+    run.finish();
+    setRecording(false);
+    onBusy(false);
+  }
+  async function save() {
+    if (!draft || saving || disabled || providerId === void 0) return;
+    setNotice(void 0);
+    setSaving(true);
+    onBusy(true);
+    try {
+      await view.enrollVoice(providerId, pcm16ToBase64(draft), selected);
+      setDrafts((previous) => ({ ...previous, [selected]: void 0 }));
+      onEnrolled(selected);
+      setNotice({ language: selected, text: t(enrolled ? "enrollReplaced" : "enrollDone") });
+    } catch (error51) {
+      setNotice({ language: selected, text: t("enrollFailed", { message: captureMessage(t, error51) }) });
+    } finally {
+      setSaving(false);
+      onBusy(false);
+    }
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { className: meeting_default.keys, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { className: meeting_default.legend, children: [
+      t("myVoiceprint"),
+      count > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.voiceCount, children: t("voiceSampleCount", { count }) })
+    ] }),
+    status === void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("voiceChecking") }),
+    providerId === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.muted, children: t("enrollUnavailable") }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_jsx_runtime4.Fragment, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.voicePanel, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.voiceHint, children: t("voiceSampleIntro") }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: meeting_default.voiceLanguages, role: "group", "aria-label": t("voiceSampleGroup"), children: ["zh", "en"].map((sample) => {
+        const label = t(sample === "zh" ? "voiceSampleZh" : "voiceSampleEn");
+        const statusId = `${voiceLanguageId}-${sample}`;
+        return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: meeting_default.voiceLanguage,
+            "aria-label": label,
+            "aria-describedby": status === void 0 ? void 0 : statusId,
+            "aria-pressed": selected === sample,
+            disabled: recording || saving,
+            onClick: () => setLanguage(sample),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: label }),
+              status !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("small", { id: statusId, "data-recorded": status[sample], children: t(status[sample] ? "voiceSampleReady" : "voiceSampleMissing") })
+            ]
+          },
+          sample
+        );
+      }) }),
+      status?.legacy && count < 2 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.voiceHint, children: t("voiceLegacySample") }),
+      disabled && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.voiceHint, children: t("enrollAfterMeeting") }),
+      draft ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { role: "status", className: meeting_default.voiceHint, children: t(enrolled ? "enrollReadyReplace" : "enrollReady") }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.voiceHint, children: t("enrollPrompt", { seconds: String(ENROLL_SECONDS) }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("blockquote", { className: meeting_default.enrollScript, lang: selected === "zh" ? "zh-CN" : "en", children: t(selected === "zh" ? "enrollScriptZh" : "enrollScriptEn") })
+      ] }),
+      recording && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("progress", { className: meeting_default.voiceProgress, value: elapsed, max: ENROLL_SECONDS, "aria-label": t("voiceRecordingProgress") }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: meeting_default.actions, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", size: "sm", disabled: disabled || recording || saving, onClick: () => {
+          void record2();
+        }, children: recording ? t("enrollRecording", { seconds: String(elapsed), total: String(ENROLL_SECONDS) }) : enrolled || draft ? t("enrollAgain") : t("enrollButton") }),
+        recording && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "outline", size: "sm", onClick: cancel, children: t("enrollCancel") }),
+        draft && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Button, { variant: "primary", size: "sm", disabled: disabled || saving, onClick: () => {
+          void save();
+        }, children: t(saving ? "enrollSaving" : "enrollSave") })
+      ] }),
+      notice?.language === selected && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("p", { className: meeting_default.voiceHint, role: "status", children: notice.text })
+    ] }) })
+  ] });
+}
+function uplinkKey(phase) {
+  if (phase === "open") return "uplinkOpen";
+  if (phase === "closed") return "uplinkClosed";
+  return "uplinkConnecting";
+}
+
+// packages/ui-meeting/src/client/MeetingView.tsx
+var import_react6 = require("react");
+
+// packages/meeting-controller/src/speech-turns.ts
+var DEFAULT_SPEECH_MERGE_GAP_MS = 12e3;
+var ORDINARY_PAUSE_MS = 8e3;
+function canMergeSpeechTurn(prior, next, bounds) {
+  if (!prior.speaker || prior.speaker === "unknown" || prior.speaker !== next.speaker || prior.source !== next.source) return false;
+  const gap = next.startMs - prior.endMs;
+  if (next.startMs < prior.startMs || gap > bounds.mergeGapMs || Math.max(prior.endMs, next.endMs) - prior.startMs > bounds.maxTurnMs || prior.text.length + next.text.length + speechTextSeparator(prior.text, next.text).length > bounds.maxTurnChars) return false;
+  return gap <= ORDINARY_PAUSE_MS || continuesSentence(prior.text, next.text);
+}
+function continuesSentence(prior, next) {
+  const left = prior.trimEnd();
+  const right = next.trimStart();
+  if (/[,，、:：–—-]$/u.test(left)) return true;
+  if (/[.!?。！？…]["'”’）)]*$/u.test(left)) return false;
+  return /^[\p{Ll}\p{Script=Han}]/u.test(right) || /^(?:and|or|but|because|which|that)\b/iu.test(right);
+}
+function speechTextSeparator(prior, next) {
+  const left = prior.trimEnd();
+  const right = next.trimStart();
+  if (!left || !right || /^[,.;:!?%，。！？；：、）》】」』]/u.test(right) || /[([{（《【「『]$/u.test(left)) return "";
+  const cjkEnd = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}，。！？；：、）》】」』]$/u;
+  const cjkStart = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  return cjkEnd.test(left) && cjkStart.test(right) ? "" : " ";
+}
+function joinSpeechText(prior, next) {
+  return prior.trimEnd() + speechTextSeparator(prior, next) + next.trimStart();
+}
+
+// packages/ui-meeting/src/client/meeting-turn-model.ts
+var displayBounds = { mergeGapMs: DEFAULT_SPEECH_MERGE_GAP_MS, maxTurnMs: 6e4, maxTurnChars: 1600 };
+function startGroup(segment) {
+  return { segments: [segment], endMs: segment.endMs, text: segment.text };
+}
+function extendGroup(group, segment) {
+  const first = group.segments[0];
+  if (!canMergeSpeechTurn({ ...first, endMs: group.endMs, text: group.text }, segment, displayBounds)) return void 0;
+  return {
+    segments: [...group.segments, segment],
+    endMs: Math.max(group.endMs, segment.endMs),
+    text: joinSpeechText(group.text, segment.text)
+  };
+}
+function orderedMeetingSegments(segments) {
+  return [...segments].sort((left, right) => left.startMs - right.startMs || left.seq - right.seq);
+}
+function meetingTurnItems(snapshot) {
+  return snapshot.meetings.flatMap((meeting) => orderedMeetingSegments(meeting.segments).map((segment) => ({
+    kind: "human",
+    id: `${meeting.meetingId}:${segment.seq}`,
+    meetingId: meeting.meetingId,
+    createdAt: meeting.startedAt + segment.startMs,
+    group: startGroup(segment)
+  }))).sort((left, right) => left.createdAt - right.createdAt || left.group.segments[0].seq - right.group.segments[0].seq);
+}
+function assistTimeline(snapshot, records) {
+  const meetingIds = new Set(snapshot.meetings.map((meeting) => meeting.meetingId));
+  const ordered = [...meetingTurnItems(snapshot), ...records.filter((record2) => meetingIds.has(record2.meetingId))].sort((left, right) => left.createdAt - right.createdAt);
+  const timeline = [];
+  for (const item of ordered) {
+    const prior = timeline.at(-1);
+    if (item.kind === "human" && prior?.kind === "human" && prior.meetingId === item.meetingId) {
+      const group = extendGroup(prior.group, item.group.segments[0]);
+      if (group) {
+        timeline[timeline.length - 1] = { ...prior, group };
+        continue;
+      }
+    }
+    timeline.push(item);
+  }
+  return timeline;
+}
+function transcriptRows(segments) {
+  const groups = [];
+  for (const segment of orderedMeetingSegments(segments)) {
+    const prior = groups.at(-1);
+    const extended = prior && extendGroup(prior, segment);
+    if (extended) groups[groups.length - 1] = extended;
+    else groups.push(startGroup(segment));
+  }
+  return groups.map(({ segments: segments2, endMs, text }) => {
+    const first = segments2[0];
+    return { key: String(first.seq), speaker: first.speaker, startMs: first.startMs, endMs, text, parts: segments2.map(transcriptPart) };
+  });
+}
+function transcriptPart(segment) {
+  return { key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text };
+}
+function playbackTimeline(segments) {
+  return orderedMeetingSegments(segments).map(transcriptPart);
+}
+function sentenceIndexAt(timeline, ms) {
+  let low = 0;
+  let high = timeline.length;
+  while (low < high) {
+    const middle = low + high >>> 1;
+    if (timeline[middle].startMs <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+// packages/ui-meeting/src/client/MeetingPlayer.tsx
+var import_react5 = require("react");
+var import_jsx_runtime5 = require("react/jsx-runtime");
+var SPEEDS = [1, 1.25, 1.5, 2];
+var positionOf = (audio) => (audio?.currentTime ?? 0) * 1e3;
+function useMeetingPlayer(meetings, source, reloadKey) {
+  const audio = (0, import_react5.useRef)(null);
+  const [recordings, setRecordings] = (0, import_react5.useState)([]);
+  const [chosen, setChosen] = (0, import_react5.useState)(void 0);
+  const [activeKey, setActiveKey] = (0, import_react5.useState)(void 0);
+  const [playing, setPlaying] = (0, import_react5.useState)(false);
+  const [oneByOne, setOneByOne] = (0, import_react5.useState)(false);
+  const [error51, setError] = (0, import_react5.useState)(void 0);
+  const pendingStart = (0, import_react5.useRef)(void 0);
+  const stopAt = (0, import_react5.useRef)(void 0);
+  (0, import_react5.useEffect)(() => {
+    if (source === void 0) return;
+    let cancelled = false;
+    void source.list().then(
+      (list) => {
+        if (!cancelled) setRecordings(list);
+      },
+      (failure) => {
+        if (!cancelled) setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [source, reloadKey]);
+  const meetingId = chosen !== void 0 && recordings.some((recording) => recording.meetingId === chosen) ? chosen : recordings.at(-1)?.meetingId;
+  const segments = meetings.find((meeting) => meeting.meetingId === meetingId)?.segments;
+  const timeline = (0, import_react5.useMemo)(() => playbackTimeline(segments ?? []), [segments]);
+  const src = meetingId === void 0 ? void 0 : source?.url(meetingId);
+  const sync = (0, import_react5.useCallback)(() => {
+    const ms = positionOf(audio.current);
+    setActiveKey(timeline[sentenceIndexAt(timeline, ms)]?.key);
+    if (stopAt.current !== void 0 && ms >= stopAt.current) {
+      stopAt.current = void 0;
+      audio.current?.pause();
+    }
+  }, [timeline]);
+  (0, import_react5.useEffect)(() => {
+    if (!playing) return;
+    let frame = requestAnimationFrame(function tick() {
+      sync();
+      frame = requestAnimationFrame(tick);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [playing, sync]);
+  const start = (0, import_react5.useCallback)((element) => {
+    void element.play().catch((failure) => {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    });
+  }, []);
+  const stopFor = (0, import_react5.useCallback)((sentence) => {
+    stopAt.current = oneByOne ? sentence?.endMs : void 0;
+  }, [oneByOne]);
+  const playFrom = (0, import_react5.useCallback)((target, ms) => {
+    const element = audio.current;
+    if (element === null) return;
+    setError(void 0);
+    if (target !== meetingId) {
+      const next = playbackTimeline(meetings.find((meeting) => meeting.meetingId === target)?.segments ?? []);
+      stopFor(next[sentenceIndexAt(next, ms)]);
+      pendingStart.current = ms;
+      setChosen(target);
+      return;
+    }
+    stopFor(timeline[sentenceIndexAt(timeline, ms)]);
+    if (element.readyState === 0) {
+      pendingStart.current = ms;
+      start(element);
+      return;
+    }
+    element.currentTime = ms / 1e3;
+    start(element);
+    sync();
+  }, [meetingId, meetings, start, stopFor, sync, timeline]);
+  const step = (0, import_react5.useCallback)((direction) => {
+    if (meetingId === void 0) return;
+    const index = sentenceIndexAt(timeline, positionOf(audio.current));
+    const target = timeline[Math.max(0, index + direction)];
+    if (target !== void 0) playFrom(meetingId, target.startMs);
+  }, [meetingId, playFrom, timeline]);
+  const toggle = (0, import_react5.useCallback)(() => {
+    const element = audio.current;
+    if (element === null) return;
+    if (!element.paused) {
+      element.pause();
+      return;
+    }
+    setError(void 0);
+    const ms = positionOf(element);
+    const index = sentenceIndexAt(timeline, ms);
+    const current = timeline[index];
+    if (oneByOne && (current === void 0 || ms >= current.endMs - 50)) {
+      step(1);
+      return;
+    }
+    stopFor(current);
+    start(element);
+  }, [oneByOne, start, step, stopFor, timeline]);
+  const audioEvents = (0, import_react5.useMemo)(() => ({
+    onLoadedMetadata: () => {
+      const element = audio.current;
+      const ms = pendingStart.current;
+      if (element === null || ms === void 0) return;
+      pendingStart.current = void 0;
+      element.currentTime = ms / 1e3;
+      start(element);
+    },
+    onPlay: () => {
+      setPlaying(true);
+    },
+    onPause: () => {
+      setPlaying(false);
+      sync();
+    },
+    onSeeked: sync,
+    onError: () => {
+      setPlaying(false);
+      setError(audio.current?.error?.message || `code ${String(audio.current?.error?.code ?? 0)}`);
+    }
+  }), [start, sync]);
+  const choose = (0, import_react5.useCallback)((target) => {
+    pendingStart.current = void 0;
+    stopAt.current = void 0;
+    setActiveKey(void 0);
+    setError(void 0);
+    setChosen(target);
+  }, []);
+  const canPlay = (0, import_react5.useCallback)((target) => recordings.some((recording) => recording.meetingId === target), [recordings]);
+  return { audio, recordings, meetingId, src, activeKey, playing, oneByOne, error: error51, setOneByOne, choose, canPlay, playFrom, step, toggle, audioEvents };
+}
+var pad = (value) => String(value).padStart(2, "0");
+function clock(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(seconds / 3600);
+  const body = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  return hours > 0 ? `${String(hours)}:${body}` : body;
+}
+function Glyph({ d }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("svg", { width: "14", height: "14", viewBox: "0 0 14 14", fill: "currentColor", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("path", { d }) });
+}
+function MeetingPlayerBar({ player, t }) {
+  const { audio, recordings, meetingId, src } = player;
+  const [positionMs, setPositionMs] = (0, import_react5.useState)(0);
+  const [speed, setSpeed] = (0, import_react5.useState)(1);
+  const durationMs = recordings.find((recording) => recording.meetingId === meetingId)?.durationMs ?? 0;
+  (0, import_react5.useEffect)(() => {
+    if (audio.current !== null) audio.current.playbackRate = speed;
+  }, [audio, speed, src]);
+  if (src === void 0) return null;
+  const update = () => {
+    setPositionMs((audio.current?.currentTime ?? 0) * 1e3);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: meeting_default.player, role: "group", "aria-label": t("recordings"), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      "audio",
+      {
+        ref: audio,
+        src,
+        preload: "metadata",
+        ...player.audioEvents,
+        onTimeUpdate: () => {
+          update();
+          player.audioEvents.onSeeked();
+        },
+        onSeeked: () => {
+          update();
+          player.audioEvents.onSeeked();
+        },
+        onLoadedMetadata: () => {
+          update();
+          player.audioEvents.onLoadedMetadata();
+        }
+      }
+    ),
+    recordings.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("select", { className: meeting_default.playerRecording, "aria-label": t("playerRecording"), title: t("playerRecording"), value: meetingId, onChange: (event) => {
+      const id = event.target.value;
+      setPositionMs(0);
+      player.choose(id);
+      audio.current?.closest("[data-meeting-view]")?.querySelector(`[data-meeting-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
+    }, children: recordings.map((recording, index) => {
+      const when = new Date(recording.startedAt);
+      return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("option", { value: recording.meetingId, children: [
+        t("playerPart", { n: String(index + 1) }),
+        " \xB7 ",
+        t("recordingWhen", { m: String(when.getMonth() + 1), d: String(when.getDate()), HH: pad(when.getHours()), mm: pad(when.getMinutes()) }),
+        " \xB7 ",
+        clock(recording.durationMs)
+      ] }, recording.meetingId);
+    }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerPrevious"), title: t("playerPrevious"), onClick: () => {
+      player.step(-1);
+    }, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Glyph, { d: "M2 2h2v10H2zM12 2v10L5 7z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: `${meeting_default.playerButton} ${meeting_default.playerPrimary}`, "aria-label": t(player.playing ? "playerPause" : "playerPlay"), title: t(player.playing ? "playerPause" : "playerPlay"), onClick: player.toggle, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Glyph, { d: player.playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1.5v11L12 7z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerNext"), title: t("playerNext"), onClick: () => {
+      player.step(1);
+    }, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Glyph, { d: "M10 2h2v10h-2zM2 2v10l7-5z" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      "input",
+      {
+        type: "range",
+        className: meeting_default.playerSeek,
+        "aria-label": t("playerSeek"),
+        min: 0,
+        max: durationMs,
+        step: 1e3,
+        value: Math.min(positionMs, durationMs),
+        onChange: (event) => {
+          if (audio.current !== null) audio.current.currentTime = Number(event.target.value) / 1e3;
+          setPositionMs(Number(event.target.value));
+        }
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: meeting_default.playerTime, children: [
+      clock(positionMs),
+      " / ",
+      clock(durationMs)
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("select", { className: meeting_default.playerSelect, "aria-label": t("playerSpeed"), value: speed, onChange: (event) => {
+      setSpeed(Number(event.target.value));
+    }, children: SPEEDS.map((value) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("option", { value, children: [
+      value,
+      "\xD7"
+    ] }, value)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("label", { className: meeting_default.playerToggle, title: t("playerSentenceHint"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("input", { type: "checkbox", checked: player.oneByOne, onChange: (event) => {
+        player.setOneByOne(event.target.checked);
+      } }),
+      t("playerSentence")
+    ] }),
+    player.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: meeting_default.playerError, role: "alert", children: t("playerFailed", { message: player.error }) })
+  ] });
+}
+
+// packages/ui-meeting/src/client/speaker-color.ts
+var palette = [meeting_default.speaker1, meeting_default.speaker2, meeting_default.speaker3, meeting_default.speaker4];
+function speakerColorClass(speaker) {
+  if (speaker === "me") return meeting_default.speakerMe;
+  const number4 = Number.parseInt(speaker.replace(/^S/u, ""), 10);
+  const index = Number.isFinite(number4) && number4 > 0 ? number4 - 1 : 0;
+  return palette[index % palette.length];
+}
+
+// packages/ui-meeting/src/client/MeetingView.tsx
+var import_jsx_runtime6 = require("react/jsx-runtime");
+var pad3 = (value) => String(value).padStart(2, "0");
+function formatClock(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1e3));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours > 0 ? `${String(hours)}:${pad3(minutes)}:${pad3(seconds % 60)}` : `${String(minutes)}:${pad3(seconds % 60)}`;
+}
+function speakerLabel(speaker, me) {
+  return speaker === "me" ? me : speaker.replace(/^S(\d+)$/, "Speaker $1");
+}
+function saveTranscript(rows, startedAt, me) {
+  const when = new Date(startedAt);
+  const date5 = `${when.getFullYear()}-${pad3(when.getMonth() + 1)}-${pad3(when.getDate())}`;
+  const time3 = `${pad3(when.getHours())}${pad3(when.getMinutes())}${pad3(when.getSeconds())}`;
+  const lines = rows.filter((row) => row.text.trim()).map((row) => `[${formatClock(row.startMs)}] ${speakerLabel(row.speaker, me)}  ${row.text.trim()}`);
+  const url2 = URL.createObjectURL(new Blob([lines.join("\n\n"), "\n"], { type: "text/plain;charset=utf-8" }));
+  try {
+    requestDownload(url2, `meeting-${date5}-${time3}-transcript.txt`);
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url2), 3e4);
+  }
+}
+function MeetingView2({ useTranscript, useMeetingState, onRefine, recordings, t }) {
+  const snapshot = useTranscript((value) => value);
+  const live = useMeetingState((value) => value);
+  const end = (0, import_react6.useRef)(null);
+  const lastCount = snapshot.meetings.reduce((sum, meeting) => sum + meeting.segments.length, 0);
+  (0, import_react6.useEffect)(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [lastCount, live.partials]);
+  const stopped = snapshot.meetings.filter((meeting) => meeting.stoppedAt !== void 0).length;
+  const player = useMeetingPlayer(snapshot.meetings, recordings, `${String(stopped)}:${live.phase}`);
+  const view = (0, import_react6.useRef)(null);
+  (0, import_react6.useEffect)(() => {
+    if (player.activeKey !== void 0) view.current?.querySelector('[data-playing="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [player.activeKey]);
+  if (snapshot.meetings.length === 0 && live.info === void 0) {
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: meeting_default.emptyView, "data-meeting-view": true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { children: t("noTranscript") }) });
+  }
+  const activeId = live.phase === "recording" ? live.info?.id : void 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { ref: view, className: meeting_default.view, "data-meeting-view": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(MeetingPlayerBar, { player, t }),
+    snapshot.meetings.map((meeting) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      MeetingBlock,
+      {
+        meeting,
+        live: meeting.meetingId === activeId,
+        player,
+        t,
+        ...recordings === void 0 ? {} : { recordings },
+        ...onRefine === void 0 ? {} : { onRefine },
+        children: meeting.meetingId === activeId && live.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("p", { className: meeting_default.rowPartial, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(partial2.speaker)].join(" "), children: speakerLabel(partial2.speaker, t("me")) }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.text, children: partial2.text })
+        ] }, partial2.source))
+      },
+      meeting.meetingId
+    )),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { ref: end })
+  ] });
+}
+function MeetingBlock({ meeting, live, player, children, onRefine, recordings, t }) {
+  const rows = (0, import_react6.useMemo)(() => transcriptRows(meeting.segments), [meeting.segments]);
+  const playable = player.canPlay(meeting.meetingId);
+  const activeKey = player.meetingId === meeting.meetingId ? player.activeKey : void 0;
+  const hasTranscript = rows.some((row) => row.text.trim());
+  const recordingUrl = playable ? recordings?.downloadUrl(meeting.meetingId) : void 0;
+  const [downloadError, setDownloadError] = (0, import_react6.useState)();
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("section", { className: meeting_default.meeting, "data-meeting-id": meeting.meetingId, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { className: meeting_default.meetingHeader, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: meeting_default.meetingDetails, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: live ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: meeting.providerLabel }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.muted, children: t("durationLabel", { time: new Date(meeting.startedAt).toLocaleTimeString() }) }),
+        meeting.stoppedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.muted, children: t("stopped") }),
+        playable && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
+          if (player.meetingId === meeting.meetingId && player.playing) player.toggle();
+          else player.playFrom(meeting.meetingId, 0);
+        }, children: t(player.meetingId === meeting.meetingId && player.playing ? "playerPause" : "playerPlayRecording") }),
+        meeting.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.error, children: meeting.error }),
+        meeting.refinement?.state === "running" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.muted, role: "status", children: t("refineRunning", { provider: meeting.refinement.providerLabel }) }),
+        meeting.refinement?.state === "done" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.muted, children: meeting.refinement.upToMs === void 0 ? t("refineDone", { provider: meeting.refinement.providerLabel }) : t("refineUpTo", { provider: meeting.refinement.providerLabel, time: formatClock(meeting.refinement.upToMs) }) }),
+        meeting.stoppedAt !== void 0 && meeting.refinement?.state !== "running" && onRefine !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.muted, onClick: () => {
+          onRefine(meeting.meetingId);
+        }, children: t("refineButton") }),
+        meeting.refinement?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.error, children: t("refineFailed", { message: meeting.refinement.error ?? "" }) }),
+        meeting.correction?.upToMs !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.muted, children: t("correctedUpTo", { time: formatClock(meeting.correction.upToMs) }) }),
+        meeting.correction?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.error, children: t("correctFailed", { message: meeting.correction.error ?? "" }) })
+      ] }),
+      (hasTranscript || recordingUrl !== void 0) && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: meeting_default.meetingDownloads, children: [
+        recordingUrl !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
+          setDownloadError(void 0);
+          void saveRecording(recordingUrl).catch((error51) => {
+            setDownloadError(error51 instanceof Error ? error51.message : String(error51));
+          });
+        }, children: t("downloadRecording") }),
+        hasTranscript && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
+          saveTranscript(rows, meeting.startedAt, t("me"));
+        }, children: t("downloadTranscript") })
+      ] }),
+      downloadError !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: meeting_default.playerError, role: "alert", children: t("recordingFailed", { message: downloadError }) })
+    ] }),
+    rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("p", { className: row.speaker === "me" ? meeting_default.rowMe : meeting_default.row, "data-active": row.parts.some((part) => part.key === activeKey), children: [
+      playable ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.clockButton, "aria-label": t("playerPlayFrom", { time: formatClock(row.startMs) }), onClick: () => {
+        player.playFrom(meeting.meetingId, row.startMs);
+      }, children: formatClock(row.startMs) }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.clock, children: formatClock(row.startMs) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(row.speaker)].join(" "), children: speakerLabel(row.speaker, t("me")) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.text, children: row.parts.map((part, index) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react6.Fragment, { children: [
+        index > 0 && speechTextSeparator(row.parts[index - 1]?.text ?? "", part.text),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          "span",
+          {
+            className: [playable ? meeting_default.sentence : void 0, part.key === activeKey ? meeting_default.sentenceActive : void 0].filter((value) => value !== void 0).join(" ") || void 0,
+            "data-playing": part.key === activeKey,
+            onClick: playable ? () => {
+              if (window.getSelection()?.isCollapsed !== false) player.playFrom(meeting.meetingId, part.startMs);
+            } : void 0,
+            children: part.text.trim()
+          }
+        )
+      ] }, part.key)) })
+    ] }, row.key)),
+    children
+  ] });
+}
+
+// packages/ui-meeting/src/client/AssistView.tsx
+var import_react10 = require("react");
+
+// packages/ui-meeting/src/client/AssistModelSelect.tsx
+var import_react8 = require("react");
+
+// packages/meeting-controller/src/assistant-data.ts
+var INSTANT_FLASH_MODEL = "deepseek-flash";
+var INSTANT_FLASH_LABEL = "DeepSeek-V4.1-Flash";
+
+// packages/ui-meeting/src/client/AssistDropdown.tsx
+var import_react7 = require("react");
+var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// packages/ui-meeting/src/client/assist.module.css
+var css2 = '.lHdAja_view {\n  color: var(--dsw-alias-label-primary);\n  padding: 20px;\n  font-size: 14px;\n}\n\n.lHdAja_toolbar {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  justify-content: space-between;\n  align-items: center;\n  gap: 12px;\n  padding-bottom: 16px;\n  display: flex;\n}\n\n.lHdAja_controls {\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 12px;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px;\n  margin-left: auto;\n  padding: 3px;\n  display: flex;\n}\n\n.lHdAja_choice {\n  max-width: 220px;\n  min-height: 30px;\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  align-items: center;\n  gap: 6px;\n  padding: 5px 8px;\n  font-size: 11px;\n  display: inline-flex;\n}\n\n.lHdAja_choice:hover, .lHdAja_choice[aria-expanded="true"] {\n  background: var(--dsw-alias-bg-base);\n}\n\n.lHdAja_choice:focus-visible {\n  outline: 2px solid var(--dsw-alias-link);\n  outline-offset: 1px;\n}\n\n.lHdAja_choice:disabled {\n  opacity: .5;\n  cursor: wait;\n}\n\n.lHdAja_choiceLabel {\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n}\n\n.lHdAja_choiceValue {\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-weight: 500;\n  overflow: hidden;\n}\n\n.lHdAja_chevron {\n  border-bottom: 1.5px solid;\n  border-right: 1.5px solid;\n  flex: none;\n  width: 5px;\n  height: 5px;\n  margin: -3px 2px 0 1px;\n  transform: rotate(45deg);\n}\n\n.lHdAja_controls > span + span {\n  border-left: 1px solid var(--dsw-alias-border-l2);\n  padding-left: 2px;\n}\n\n.lHdAja_toolbar [role="status"], .lHdAja_empty {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.lHdAja_textTest {\n  color: var(--dsw-alias-label-secondary);\n  margin: 8px 0;\n  font-size: 12px;\n}\n\n.lHdAja_textTest textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 64px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  border: 1px solid var(--dsw-alias-border-l2);\n  font: inherit;\n  border-radius: 8px;\n  margin: 8px 0;\n  padding: 8px;\n  display: block;\n}\n\n.lHdAja_textTest button {\n  border: 1px solid var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  cursor: pointer;\n  border-radius: 6px;\n  padding: 6px 10px;\n}\n\n.lHdAja_timeline {\n  flex-direction: column;\n  gap: 24px;\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 24px 0;\n  display: flex;\n}\n\n.lHdAja_human, .lHdAja_ai {\n  box-sizing: border-box;\n  min-width: 0;\n  max-width: min(85%, 680px);\n}\n\n.lHdAja_human {\n  background: var(--dsw-alias-bg-base);\n  align-self: flex-start;\n}\n\n.lHdAja_ai {\n  align-self: flex-end;\n}\n\n.lHdAja_human header, .lHdAja_ai header {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.lHdAja_human time, .lHdAja_ai time, .lHdAja_ai small {\n  color: var(--dsw-alias-label-secondary);\n  font-size: 12px;\n}\n\n.lHdAja_human p, .lHdAja_aiBody {\n  background: var(--dsw-alias-bg-module-platform);\n  border: .5px solid var(--dsw-alias-border-l2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  border-radius: 16px;\n  margin: 6px 0 0;\n  padding: 14px 18px;\n  line-height: 1.75;\n}\n\n.lHdAja_human p {\n  color: var(--dsw-alias-label-primary);\n  background: color-mix(in srgb, var(--meeting-speaker-color) 14%, var(--dsw-alias-bg-base));\n  border-color: color-mix(in srgb, var(--meeting-speaker-color) 35%, var(--dsw-alias-bg-base));\n  border-inline-start: 3px solid var(--meeting-speaker-color);\n  border-start-start-radius: 4px;\n}\n\n.lHdAja_ai {\n  max-width: min(95%, 860px);\n}\n\n.lHdAja_aiBody {\n  white-space: normal;\n  border-top-right-radius: 4px;\n}\n\n.lHdAja_aiBody pre {\n  max-width: 100%;\n  overflow-x: auto;\n}\n\n.lHdAja_ai header {\n  justify-content: flex-end;\n}\n\n.lHdAja_ai small {\n  text-align: right;\n  margin-top: 6px;\n  display: block;\n}\n\n.lHdAja_human header, .lHdAja_ai header {\n  padding: 0 4px;\n}\n\n@media (width <= 600px) {\n  .lHdAja_view {\n    padding: 12px;\n  }\n\n  .lHdAja_human, .lHdAja_ai {\n    max-width: 95%;\n  }\n}\n';
+if (typeof document !== "undefined") {
+  const tag = document.createElement("style");
+  tag.dataset.plugin = "dsh-meeting-mode";
+  tag.textContent = css2;
+  document.head.appendChild(tag);
+}
+var assist_default = { "ai": "lHdAja_ai", "aiBody": "lHdAja_aiBody", "chevron": "lHdAja_chevron", "choice": "lHdAja_choice", "choiceLabel": "lHdAja_choiceLabel", "choiceValue": "lHdAja_choiceValue", "controls": "lHdAja_controls", "empty": "lHdAja_empty", "human": "lHdAja_human", "textTest": "lHdAja_textTest", "timeline": "lHdAja_timeline", "toolbar": "lHdAja_toolbar", "view": "lHdAja_view" };
+
+// packages/ui-meeting/src/client/AssistDropdown.tsx
+var import_jsx_runtime7 = require("react/jsx-runtime");
+function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = false }) {
+  const [open, setOpen] = (0, import_react7.useState)(false);
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+    import_dsh_client_ui_primitives4.Menu,
+    {
+      open,
+      portal: true,
+      side: "bottom",
+      compact: true,
+      items,
+      selectedId,
+      onClose: () => {
+        setOpen(false);
+      },
+      onSelect: (id) => {
+        setOpen(false);
+        onSelect(id);
+      },
+      anchor: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+        "button",
+        {
+          type: "button",
+          className: assist_default.choice,
+          "aria-label": label,
+          "aria-expanded": open,
+          disabled,
+          onClick: () => {
+            setOpen((value2) => !value2);
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: assist_default.choiceLabel, children: label }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: assist_default.choiceValue, children: value }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { "aria-hidden": "true", className: assist_default.chevron })
+          ]
+        }
+      )
+    }
+  );
+}
+
+// packages/ui-meeting/src/client/AssistModelSelect.tsx
+var import_jsx_runtime8 = require("react/jsx-runtime");
+function AssistModelSelect({ assistant, catalog, select, t }) {
+  const [busy, setBusy] = (0, import_react8.useState)(false);
+  const choices = catalog?.groups.flatMap((group) => group.models.map((model) => ({
+    key: JSON.stringify([group.id, model.id]),
+    group,
+    model
+  }))) ?? [];
+  const selected = assistant.model ?? assistant.defaultModel;
+  const current = choices.find((choice) => choice.group.id === selected?.provider && choice.model.id === selected.model);
+  const defaultChoice = choices.find((choice) => choice.group.id === assistant.defaultModel?.provider && choice.model.id === assistant.defaultModel.model);
+  const defaultModelId = assistant.defaultModel?.model;
+  const builtInDefault = assistant.mode === "instant" ? INSTANT_FLASH_LABEL : t("assistModelChat");
+  const defaultLabel = defaultChoice?.model.name ?? (defaultModelId === INSTANT_FLASH_MODEL ? INSTANT_FLASH_LABEL : defaultModelId) ?? builtInDefault;
+  const reasoning = current?.model.reasoning;
+  const modelItems = [{ id: "", label: t("assistModelDefault", { model: defaultLabel }) }];
+  for (const group of catalog?.groups ?? []) {
+    modelItems.push({ type: "label", id: `${group.id}-label`, text: group.name });
+    for (const model of group.models) modelItems.push({ id: JSON.stringify([group.id, model.id]), label: model.name });
+  }
+  if (assistant.model && !current) modelItems.push({
+    id: JSON.stringify([assistant.model.provider, assistant.model.model]),
+    label: assistant.model.model
+  });
+  const modelValue = !catalog ? t("assistModelLoading") : assistant.model ? current?.model.name ?? assistant.model.model : t("assistModelDefault", { model: defaultLabel });
+  const change = (selection) => {
+    setBusy(true);
+    void select(selection).finally(() => {
+      setBusy(false);
+    });
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      AssistDropdown,
+      {
+        label: t("assistModel"),
+        value: modelValue,
+        selectedId: assistant.model ? JSON.stringify([assistant.model.provider, assistant.model.model]) : "",
+        items: modelItems,
+        disabled: busy || !catalog,
+        onSelect: (id) => {
+          if (id === "") {
+            change(null);
+            return;
+          }
+          const choice = choices.find((item) => item.key === id);
+          if (choice) change({ provider: choice.group.id, model: choice.model.id });
+        }
+      }
+    ),
+    reasoning && selected && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      AssistDropdown,
+      {
+        label: t("assistReasoning"),
+        value: reasoning.efforts.find((effort) => effort.id === (selected.reasoningEffort ?? reasoning.defaultEffort))?.name ?? t("assistProviderDefault"),
+        selectedId: selected.reasoningEffort ?? reasoning.defaultEffort ?? "",
+        disabled: busy,
+        items: [
+          ...!reasoning.defaultEffort ? [{ id: "", label: t("assistProviderDefault") }] : [],
+          ...reasoning.efforts.map((effort) => ({ id: effort.id, label: effort.name }))
+        ],
+        onSelect: (id) => {
+          change({
+            provider: selected.provider,
+            model: selected.model,
+            ...id === "" ? {} : { reasoningEffort: id }
+          });
+        }
+      }
+    )
+  ] });
+}
+
+// packages/ui-meeting/src/client/AssistToolbar.tsx
+var import_jsx_runtime9 = require("react/jsx-runtime");
+function AssistToolbar({ mode, setMode, connected, children, t }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("header", { className: assist_default.toolbar, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { role: "status", children: t(connected ? "assistRunning" : "assistUnavailable") }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: assist_default.controls, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+        AssistDropdown,
+        {
+          label: t("assistMode"),
+          value: t(mode === "observe" ? "assistObserve" : "assistInstant"),
+          selectedId: mode,
+          items: [{ id: "observe", label: t("assistObserve") }, { id: "instant", label: t("assistInstant") }],
+          onSelect: (id) => {
+            if (id === "observe" || id === "instant") setMode(id);
+          }
+        }
+      ),
+      children
+    ] })
+  ] });
+}
+
+// packages/ui-meeting/src/client/AssistBubble.tsx
+var import_react9 = require("react");
+var import_dsh_client_ui_primitives5 = require("@deepseek-ai/dsh-client-ui-primitives");
+var import_jsx_runtime10 = require("react/jsx-runtime");
+function AssistHumanBubble({ item, t }) {
+  const { speaker } = item.group.segments[0];
+  const label = speaker === "me" ? t("me") : speaker.replace(/^S(\d+)$/, "Speaker $1") || t("assistUnknown");
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("article", { className: `${assist_default.human} ${speakerColorClass(speaker)}`, "data-assist-side": "human", "data-assist-speaker": speaker === "me" ? "me" : "other", "data-assist-id": item.id, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: item.group.text })
+  ] });
+}
+function AssistAIBubble({ item, t }) {
+  const labels = (0, import_react9.useMemo)(() => ({ code: { copyLabel: t("assistCodeCopy"), copiedLabel: t("assistCodeCopied") }, footnotes: t("assistFootnotes") }), [t]);
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("article", { className: assist_default.ai, "data-assist-side": "ai", "data-assist-id": item.id, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: t("assistAI") }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: assist_default.aiBody, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_dsh_client_ui_primitives5.MarkdownText, { text: item.text, streaming: item.status === "pending", variant: "compact", labels }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("small", { children: [
+      t(item.kind === "observation" ? "assistObserve" : "assistInstant"),
+      " \xB7 ",
+      t(`assistStatus_${item.status}`)
+    ] })
+  ] });
+}
+
+// packages/ui-meeting/src/client/AssistTimeline.tsx
+var import_jsx_runtime11 = require("react/jsx-runtime");
+function AssistTimeline({ items, t }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: assist_default.timeline, "data-assist-timeline": true, children: items.map((item) => item.kind === "human" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(AssistHumanBubble, { item, t }, `human:${item.id}`) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(AssistAIBubble, { item, t }, `ai:${item.id}`)) });
+}
+
+// packages/ui-meeting/src/client/AssistView.tsx
+var import_jsx_runtime12 = require("react/jsx-runtime");
+function AssistView({ useTranscript, useAssistantRecords, useAssistant, live, t }) {
+  (0, import_react10.useEffect)(() => live?.mount(), [live]);
+  const [catalog, setCatalog] = (0, import_react10.useState)(null);
+  const [catalogError, setCatalogError] = (0, import_react10.useState)(null);
+  const [testText, setTestText] = (0, import_react10.useState)("");
+  const [testBusy, setTestBusy] = (0, import_react10.useState)(false);
+  const [testError, setTestError] = (0, import_react10.useState)(null);
+  (0, import_react10.useEffect)(() => {
+    if (!live) return;
+    let active = true;
+    void live.loadModels().then(
+      (value) => {
+        if (active) {
+          setCatalog(value);
+          setCatalogError(null);
+        }
+      },
+      (error51) => {
+        if (active) setCatalogError(String(error51));
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [live]);
+  const snapshot = useTranscript((value) => value);
+  const records = useAssistantRecords((value) => value);
+  const assistant = useAssistant((value) => value);
+  const mode = assistant.mode;
+  const items = (0, import_react10.useMemo)(() => assistTimeline(snapshot, records), [snapshot, records]);
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("section", { className: assist_default.view, "data-assist-view": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(AssistToolbar, { mode, connected: live !== void 0, setMode: (value) => {
+      void live?.setMode(value);
+    }, t, children: live && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(AssistModelSelect, { assistant, catalog, select: live.selectModel, t }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("p", { className: assist_default.empty, children: [
+      t("assistContext", { count: assistant.contextSources ?? 0 }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("br", {}),
+      t("assistReplyStyle", { sentences: assistant.replyPreferences?.maxSentences ?? 4, words: assistant.replyPreferences?.maxWords ?? 65 })
+    ] }),
+    live?.testQuestion && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("details", { className: assist_default.textTest, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("summary", { children: t("assistTextTest") }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("textarea", { "aria-label": t("assistTestQuestion"), value: testText, maxLength: 4e3, onChange: (event) => setTestText(event.target.value) }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { type: "button", disabled: testBusy || !testText.trim(), onClick: () => {
+        setTestBusy(true);
+        setTestError(null);
+        void live.testQuestion(testText).then(() => setTestText("")).catch((error51) => setTestError(String(error51))).finally(() => setTestBusy(false));
+      }, children: t("assistTestSend") }),
+      testError && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: testError })
+    ] }),
+    catalogError && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: catalogError }),
+    assistant.error && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { role: "alert", children: assistant.error }),
+    items.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { className: assist_default.empty, children: t("assistEmpty") }),
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(AssistTimeline, { items, t })
+  ] });
+}
+
+// packages/ui-meeting/src/client/MeetingIcon.tsx
+var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primitives");
+var import_jsx_runtime13 = require("react/jsx-runtime");
+function MeetingIcon({ size = 20, className }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(import_dsh_client_ui_primitives6.IconMicrophoneOutlineRegular, { size, className });
+}
+
+// packages/ui-meeting/src/client/VocabularyView.tsx
+var import_react11 = require("react");
+var import_dsh_client_ui_primitives7 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// packages/ui-meeting/src/client/vocabulary.module.css
+var css3 = '.gl8cnq_view {\n  width: min(100%, 960px);\n  margin-inline: auto;\n  padding: 24px clamp(14px, 3vw, 32px) 36px;\n}\n\n.gl8cnq_header {\n  justify-content: space-between;\n  align-items: flex-start;\n  gap: 16px;\n  margin-bottom: 20px;\n  display: flex;\n}\n\n.gl8cnq_header button {\n  white-space: nowrap;\n  flex: none;\n}\n\n.gl8cnq_header h2 {\n  margin: 0 0 6px;\n  font-size: 18px;\n}\n\n.gl8cnq_header p, .gl8cnq_status, .gl8cnq_row p {\n  color: var(--dsw-alias-label-secondary);\n  overflow-wrap: anywhere;\n  margin: 0;\n  font-size: 13px;\n}\n\n.gl8cnq_form {\n  border: 1px solid var(--dsw-alias-border-l2);\n  border-radius: 10px;\n  flex-wrap: wrap;\n  align-items: end;\n  gap: 12px;\n  padding: 14px;\n  display: flex;\n}\n\n.gl8cnq_form label {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  flex: 165px;\n  gap: 5px;\n  font-size: 12px;\n  display: grid;\n}\n\n.gl8cnq_form input {\n  border: 1px solid var(--dsw-alias-border-l2);\n  width: 100%;\n  min-width: 0;\n  height: 34px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  border-radius: 6px;\n  padding: 5px 8px;\n  font-size: 14px;\n}\n\n.gl8cnq_status {\n  margin-top: 20px;\n}\n\n.gl8cnq_error {\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-danger, #c0392b);\n  margin: 12px 0 0;\n}\n\n.gl8cnq_terms {\n  margin: 8px 0 0;\n  padding: 0;\n  list-style: none;\n}\n\n.gl8cnq_row {\n  border-top: 1px solid var(--dsw-alias-border-l2);\n  justify-content: space-between;\n  align-items: center;\n  gap: 12px;\n  padding-block: 12px;\n  display: flex;\n}\n\n.gl8cnq_row > div:first-child {\n  min-width: 0;\n}\n\n.gl8cnq_row .gl8cnq_term {\n  flex-wrap: wrap;\n  align-items: baseline;\n  gap: 4px 8px;\n  display: flex;\n}\n\n.gl8cnq_term strong {\n  color: var(--dsw-alias-label-primary);\n  font-size: 14px;\n}\n\n.gl8cnq_term span[data-confirmed="true"] {\n  color: var(--dsw-alias-state-success-primary, #2e8558);\n}\n\n.gl8cnq_actions {\n  flex: none;\n  gap: 6px;\n  display: flex;\n}\n';
+if (typeof document !== "undefined") {
+  const tag = document.createElement("style");
+  tag.dataset.plugin = "dsh-meeting-mode";
+  tag.textContent = css3;
+  document.head.appendChild(tag);
+}
+var vocabulary_default = { "actions": "gl8cnq_actions", "error": "gl8cnq_error", "form": "gl8cnq_form", "header": "gl8cnq_header", "row": "gl8cnq_row", "status": "gl8cnq_status", "term": "gl8cnq_term", "terms": "gl8cnq_terms", "view": "gl8cnq_view" };
+
+// packages/ui-meeting/src/client/VocabularyView.tsx
+var import_jsx_runtime14 = require("react/jsx-runtime");
+function VocabularyView({ vocabulary, t }) {
+  const id = (0, import_react11.useId)();
+  const [terms, setTerms] = (0, import_react11.useState)();
+  const [term, setTerm] = (0, import_react11.useState)("");
+  const [heardAs, setHeardAs] = (0, import_react11.useState)("");
+  const [busy, setBusy] = (0, import_react11.useState)(true);
+  const [error51, setError] = (0, import_react11.useState)();
+  const update = (0, import_react11.useCallback)(async (change) => {
+    setBusy(true);
+    setError(void 0);
+    try {
+      await change?.();
+      setTerms(await vocabulary.listVocabulary());
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  }, [vocabulary]);
+  (0, import_react11.useEffect)(() => {
+    void update();
+  }, [update]);
+  const confirmed = terms?.filter((item) => item.status === "confirmed").length ?? 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: vocabulary_default.view, "data-meeting-vocabulary": true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("header", { className: vocabulary_default.header, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("h2", { children: t("vocabularyHeading") }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { children: t("vocabularyHint") })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives7.Button, { type: "button", variant: "outline", size: "sm", disabled: busy, onClick: () => {
+        void update();
+      }, children: t("vocabularyRefresh") })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("form", { className: vocabulary_default.form, onSubmit: (event) => {
+      event.preventDefault();
+      if (busy || term.trim() === "") return;
+      const aliases = heardAs.split(/[,，]/u).map((alias) => alias.trim()).filter((alias) => alias !== "");
+      void update(async () => {
+        await vocabulary.saveVocabularyTerm({ term: term.trim(), heardAs: aliases, status: "confirmed" });
+        setTerm("");
+        setHeardAs("");
+      });
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("label", { htmlFor: `${id}-term`, children: [
+        t("vocabularyTerm"),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("input", { id: `${id}-term`, value: term, maxLength: 80, disabled: busy, onChange: (event) => setTerm(event.target.value), required: true })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("label", { htmlFor: `${id}-aliases`, children: [
+        t("vocabularyHeardAs"),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("input", { id: `${id}-aliases`, value: heardAs, disabled: busy, onChange: (event) => setHeardAs(event.target.value) })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives7.Button, { type: "submit", variant: "primary", disabled: busy || term.trim() === "", children: t("vocabularyAdd") })
+    ] }),
+    error51 !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: vocabulary_default.error, role: "alert", children: t("vocabularyFailed", { message: error51 }) }),
+    terms === void 0 && busy && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: vocabulary_default.status, role: "status", children: t("vocabularyLoading") }),
+    terms?.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: vocabulary_default.status, children: t("vocabularyEmpty") }),
+    terms !== void 0 && terms.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: vocabulary_default.status, children: t("vocabulary", { count: String(confirmed) }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("ul", { className: vocabulary_default.terms, children: terms.map((item) => /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("li", { className: vocabulary_default.row, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("p", { className: vocabulary_default.term, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("strong", { children: item.term }),
+            " ",
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { "data-confirmed": item.status === "confirmed", children: t(item.status === "confirmed" ? "vocabularyConfirmed" : "vocabularyCandidate") })
+          ] }),
+          item.heardAs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { children: t("vocabularyWas", { list: item.heardAs.join(", ") }) })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: vocabulary_default.actions, children: [
+          item.status === "candidate" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives7.Button, { type: "button", variant: "outline", size: "sm", disabled: busy, onClick: () => {
+            void update(() => vocabulary.saveVocabularyTerm({ term: item.term, heardAs: item.heardAs, status: "confirmed" }));
+          }, children: t("vocabularyConfirm") }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives7.Button, { type: "button", variant: "outline", size: "sm", disabled: busy, onClick: () => {
+            void update(() => vocabulary.deleteVocabularyTerm(item.term));
+          }, children: t("vocabularyDelete") })
+        ] })
+      ] }, item.term)) })
+    ] })
+  ] });
+}
+
+// packages/ui-meeting/src/client/speech-services.ts
+var import_react12 = require("react");
+
+// packages/ui-meeting/src/client/provider-choice.ts
 var PROVIDER_KEY = "dsh-meeting:provider";
 var REFINE_PROVIDER_KEY = "dsh-meeting:refine-provider";
 function read(key) {
@@ -1311,1231 +3324,83 @@ function rememberedProvider() {
 function rememberRefineProvider(id) {
   write(REFINE_PROVIDER_KEY, id);
 }
-function refineProviderFor(provider, fileProviderIds, current) {
-  return fileProviderIds.includes(provider) ? provider : current;
+function rememberProvider(id) {
+  write(PROVIDER_KEY, id);
 }
-function rememberProviders(provider, refine2) {
-  write(PROVIDER_KEY, provider);
-  if (refine2 !== "") write(REFINE_PROVIDER_KEY, refine2);
-}
-
-// ../packages/ui-meeting/src/client/meeting.module.css
-var css = '.UFtPkG_panel {\n  box-sizing: border-box;\n  height: 100%;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 12px;\n  padding: 12px;\n  font-size: 13px;\n  display: flex;\n  overflow: auto;\n}\n\n.UFtPkG_status {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_recordingDot {\n  corner-shape: round;\n  background: var(--dsw-alias-state-error-primary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_idleDot {\n  corner-shape: round;\n  background: var(--dsw-alias-label-tertiary);\n  border-radius: 50%;\n  width: 8px;\n  height: 8px;\n  display: inline-block;\n}\n\n.UFtPkG_muted {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.UFtPkG_ok {\n  color: #2e9e5b;\n}\n\n.UFtPkG_error {\n  overflow-wrap: anywhere;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 6px;\n  margin: 0;\n  padding: 8px 10px;\n}\n\n.UFtPkG_group {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  margin: 0;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_legend {\n  color: var(--dsw-alias-label-secondary);\n  cursor: default;\n  padding: 0 4px;\n  font-size: 12px;\n}\n\n.UFtPkG_select, .UFtPkG_input {\n  box-sizing: border-box;\n  border: .5px solid var(--dsw-alias-border-l2);\n  width: 100%;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  border-radius: 6px;\n  padding: 6px 8px;\n}\n\n.UFtPkG_actions {\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_live {\n  flex-direction: column;\n  gap: 6px;\n  display: flex;\n}\n\n.UFtPkG_channel {\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.UFtPkG_channelName {\n  min-width: 6em;\n  font-weight: 600;\n}\n\n.UFtPkG_meter {\n  flex: 1;\n  height: 8px;\n}\n\n.UFtPkG_partialLine {\n  color: var(--dsw-alias-label-secondary);\n  margin: 0;\n  font-style: italic;\n}\n\n.UFtPkG_keys {\n  border: .5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  flex-direction: column;\n  gap: 8px;\n  padding: 10px 12px;\n  display: flex;\n}\n\n.UFtPkG_keyRow {\n  grid-template-columns: 1fr auto;\n  align-items: center;\n  gap: 6px 8px;\n  display: grid;\n}\n\n.UFtPkG_keyRow .UFtPkG_input {\n  grid-column: 1;\n}\n\n.UFtPkG_view {\n  box-sizing: border-box;\n  color: var(--dsw-alias-label-primary);\n  flex-direction: column;\n  gap: 16px;\n  padding: 16px 20px 32px;\n  font-size: 14px;\n  line-height: 1.55;\n  display: flex;\n}\n\n.UFtPkG_emptyView {\n  min-height: 40vh;\n  color: var(--dsw-alias-label-secondary);\n  text-align: center;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  display: flex;\n}\n\n.UFtPkG_meeting {\n  flex-direction: column;\n  gap: 4px;\n  display: flex;\n}\n\n.UFtPkG_meetingHeader {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin-bottom: 8px;\n  padding-bottom: 6px;\n  font-size: 12px;\n  display: flex;\n}\n\n.UFtPkG_player {\n  z-index: 2;\n  border: .5px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base, #fff);\n  border-radius: 10px;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  margin: -8px 0 0;\n  padding: 8px 10px;\n  display: flex;\n  position: sticky;\n  top: 0;\n}\n\n.UFtPkG_playerButton {\n  width: 32px;\n  height: 32px;\n  color: var(--dsw-alias-label-primary);\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  justify-content: center;\n  align-items: center;\n  padding: 0;\n  display: inline-flex;\n}\n\n.UFtPkG_playerButton:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_playerButton:disabled {\n  opacity: .4;\n  cursor: default;\n}\n\n.UFtPkG_playerPrimary {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n  border-radius: 50%;\n}\n\n.UFtPkG_playerPrimary:hover {\n  color: var(--dsw-alias-bg-base, #fff);\n  background: var(--dsw-alias-label-primary);\n}\n\n.UFtPkG_playerSeek {\n  min-width: 120px;\n  accent-color: var(--dsw-alias-label-primary);\n  flex: 160px;\n  margin: 0;\n}\n\n.UFtPkG_playerTime {\n  color: var(--dsw-alias-label-secondary);\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  font-size: 12px;\n}\n\n.UFtPkG_playerSelect {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 12em;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 4px 6px;\n  font-size: 12px;\n}\n\n.UFtPkG_playerRecording {\n  border: .5px solid var(--dsw-alias-border-l2);\n  max-width: 100%;\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  flex: none;\n  padding: 6px 8px;\n  font-size: 12px;\n  font-weight: 500;\n}\n\n.UFtPkG_playMeeting {\n  border: .5px solid var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  background: none;\n  border-radius: 6px;\n  padding: 2px 8px;\n  font-size: 12px;\n}\n\n.UFtPkG_playMeeting:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_meeting {\n  scroll-margin-top: 72px;\n}\n\n.UFtPkG_playerToggle {\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n  cursor: pointer;\n  align-items: center;\n  gap: 4px;\n  font-size: 12px;\n  display: inline-flex;\n}\n\n.UFtPkG_playerError {\n  color: var(--dsw-alias-state-error-primary, #c0392b);\n  overflow-wrap: anywhere;\n  flex-basis: 100%;\n  margin: 0;\n  font-size: 12px;\n}\n\n.UFtPkG_clockButton {\n  height: fit-content;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  justify-self: start;\n  padding: 0;\n}\n\n.UFtPkG_clockButton:hover {\n  color: var(--dsw-alias-label-primary);\n  text-decoration: underline;\n}\n\n.UFtPkG_sentence {\n  cursor: pointer;\n  border-radius: 3px;\n}\n\n.UFtPkG_sentence:hover {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_sentenceActive, .UFtPkG_sentenceActive:hover {\n  color: #1f1f1f;\n  -webkit-box-decoration-break: clone;\n  box-decoration-break: clone;\n  background: #ffe9a8;\n}\n\n[data-playing="true"] {\n  scroll-margin: 72px 0 180px;\n}\n\n.UFtPkG_row, .UFtPkG_rowMe, .UFtPkG_rowPartial {\n  border-radius: 6px;\n  grid-template-columns: 4em 6em 1fr;\n  gap: 0 10px;\n  margin: 0;\n  padding: 4px 8px;\n  display: grid;\n}\n\n.UFtPkG_rowMe {\n  background: var(--dsw-alias-bg-module-platform);\n}\n\n.UFtPkG_rowPartial {\n  color: var(--dsw-alias-label-secondary);\n  font-style: italic;\n}\n\n.UFtPkG_clock {\n  color: var(--dsw-alias-label-tertiary);\n  font-variant-numeric: tabular-nums;\n  font-size: 12px;\n  line-height: inherit;\n}\n\n.UFtPkG_speaker {\n  font-weight: 600;\n}\n\n.UFtPkG_speakerMe {\n  color: #2f6fed;\n}\n\n.UFtPkG_speaker1 {\n  color: #c2410c;\n}\n\n.UFtPkG_speaker2 {\n  color: #7c3aed;\n}\n\n.UFtPkG_speaker3 {\n  color: #0f766e;\n}\n\n.UFtPkG_speaker4 {\n  color: #be185d;\n}\n\n.UFtPkG_text {\n  overflow-wrap: anywhere;\n}\n\n.UFtPkG_enrollScript {\n  border-left: 3px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-module-platform);\n  color: var(--dsw-alias-label-primary);\n  overflow-wrap: anywhere;\n  border-radius: 4px;\n  margin: 0;\n  padding: 8px 10px;\n  line-height: 1.6;\n}\n';
-if (typeof document !== "undefined") {
-  const tag = document.createElement("style");
-  tag.dataset.plugin = "dsh-meeting-mode";
-  tag.textContent = css;
-  document.head.appendChild(tag);
-}
-var meeting_default = { "actions": "UFtPkG_actions", "channel": "UFtPkG_channel", "channelName": "UFtPkG_channelName", "clock": "UFtPkG_clock", "clockButton": "UFtPkG_clockButton", "emptyView": "UFtPkG_emptyView", "enrollScript": "UFtPkG_enrollScript", "error": "UFtPkG_error", "group": "UFtPkG_group", "idleDot": "UFtPkG_idleDot", "input": "UFtPkG_input", "keyRow": "UFtPkG_keyRow", "keys": "UFtPkG_keys", "legend": "UFtPkG_legend", "live": "UFtPkG_live", "meeting": "UFtPkG_meeting", "meetingHeader": "UFtPkG_meetingHeader", "meter": "UFtPkG_meter", "muted": "UFtPkG_muted", "ok": "UFtPkG_ok", "panel": "UFtPkG_panel", "partialLine": "UFtPkG_partialLine", "playMeeting": "UFtPkG_playMeeting", "player": "UFtPkG_player", "playerButton": "UFtPkG_playerButton", "playerError": "UFtPkG_playerError", "playerPrimary": "UFtPkG_playerPrimary", "playerRecording": "UFtPkG_playerRecording", "playerSeek": "UFtPkG_playerSeek", "playerSelect": "UFtPkG_playerSelect", "playerTime": "UFtPkG_playerTime", "playerToggle": "UFtPkG_playerToggle", "recordingDot": "UFtPkG_recordingDot", "row": "UFtPkG_row", "rowMe": "UFtPkG_rowMe", "rowPartial": "UFtPkG_rowPartial", "select": "UFtPkG_select", "sentence": "UFtPkG_sentence", "sentenceActive": "UFtPkG_sentenceActive", "speaker": "UFtPkG_speaker", "speaker1": "UFtPkG_speaker1", "speaker2": "UFtPkG_speaker2", "speaker3": "UFtPkG_speaker3", "speaker4": "UFtPkG_speaker4", "speakerMe": "UFtPkG_speakerMe", "status": "UFtPkG_status", "text": "UFtPkG_text", "view": "UFtPkG_view" };
-
-// ../packages/ui-meeting/src/client/MeetingTab.tsx
-var import_jsx_runtime = require("react/jsx-runtime");
-var LANGUAGES = ["en", "zh"];
-var LANGUAGE_KEY = "dsh-meeting:language";
-function rememberedLanguage() {
-  try {
-    const value = globalThis.localStorage?.getItem(LANGUAGE_KEY);
-    return LANGUAGES.find((code) => code === value);
-  } catch {
-    return void 0;
-  }
-}
-var FRAMES_PER_SECOND = 10;
-var ENROLL_SECONDS = 12;
-var ENROLL_FRAME_COUNT = ENROLL_SECONDS * FRAMES_PER_SECOND;
-function captureMessage(t, error51) {
-  if (error51 instanceof CaptureError) {
-    if (error51.code === "permission") return t("capturePermission");
-    if (error51.code === "noAudio") return t("captureNoAudio");
-    return t("captureUnavailable");
-  }
-  return error51 instanceof Error ? error51.message : String(error51);
-}
-function MeetingTab({ useMeetingState, view, browser, credentials, t }) {
-  const state = useMeetingState((value) => value);
-  const [micEnabled, setMicEnabled] = (0, import_react.useState)(true);
-  const [micDevice, setMicDevice] = (0, import_react.useState)("");
-  const [othersEnabled, setOthersEnabled] = (0, import_react.useState)(() => {
-    try {
-      const media = browser();
-      return media.nativeAudio !== void 0 || typeof media.mediaDevices.getDisplayMedia === "function";
-    } catch {
-      return false;
-    }
-  });
-  const [othersMode, setOthersMode] = (0, import_react.useState)("display");
-  const [othersDevice, setOthersDevice] = (0, import_react.useState)("");
-  const [voiceEnrolled, setVoiceEnrolled] = (0, import_react.useState)(void 0);
-  const [provider, setProvider] = (0, import_react.useState)(rememberedProvider);
-  const [refineProvider, setRefineProvider] = (0, import_react.useState)(rememberedRefineProvider);
-  const [language, setLanguage] = (0, import_react.useState)(rememberedLanguage);
-  const [devices, setDevices] = (0, import_react.useState)([]);
-  const [captureError, setCaptureError] = (0, import_react.useState)(void 0);
-  const captures = (0, import_react.useRef)(/* @__PURE__ */ new Map());
-  const generation = (0, import_react.useRef)(0);
-  const acquiring = (0, import_react.useRef)(false);
-  const [preparing, setPreparing] = (0, import_react.useState)(false);
-  const [levels, setLevels] = (0, import_react.useState)({});
-  (0, import_react.useEffect)(() => view.mount(), [view]);
-  (0, import_react.useEffect)(() => {
-    void view.loadEnvironment();
-  }, [view]);
-  (0, import_react.useEffect)(() => {
-    let cancelled = false;
-    void view.voiceEnrolled().then((value) => {
-      if (!cancelled) setVoiceEnrolled(value);
-    }, () => {
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [view]);
-  (0, import_react.useEffect)(() => {
-    let media;
-    try {
-      media = browser();
-    } catch {
-      return;
-    }
-    let cancelled = false;
-    void listInputDevices(media).then((found) => {
-      if (!cancelled) setDevices(found);
-    }, () => {
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [browser]);
-  const environment = state.environment;
-  const chosenProvider = (environment?.providers ?? []).some((item) => item.id === provider) ? provider : environment?.defaultProvider ?? "";
-  const fileProviders = (environment?.providers ?? []).filter((item) => item.fileLabel !== void 0);
-  const chosenRefineProvider = fileProviders.some((item) => item.id === refineProvider) ? refineProvider : environment?.refineProvider ?? "";
-  const chosenLanguage = language ?? LANGUAGES.find((code) => code === environment?.defaultLanguage) ?? "en";
-  const stopCaptures = (0, import_react.useCallback)(() => {
-    generation.current += 1;
-    for (const capture2 of captures.current.values()) capture2.stop();
-    captures.current.clear();
-    setLevels({});
-  }, []);
-  (0, import_react.useEffect)(() => {
-    if (state.phase === "stopped" || state.phase === "failed" || state.phase === "stopping") stopCaptures();
-  }, [state.phase, stopCaptures]);
-  (0, import_react.useEffect)(() => () => {
-    stopCaptures();
-  }, [stopCaptures]);
-  const capture = (0, import_react.useCallback)(async (source, target) => {
-    const attempt = generation.current;
-    let media;
-    try {
-      media = browser();
-    } catch (error52) {
-      setCaptureError(t("captureFailed", { source: t(source), message: captureMessage(t, error52) }));
-      return false;
-    }
-    try {
-      const running = await startCapture(media, target, (frame) => {
-        view.send(source, frame);
-      }, () => {
-        captures.current.get(source)?.stop();
-        captures.current.delete(source);
-        setLevels((current) => ({ ...current, [source]: 0 }));
-        setCaptureError(t("captureEnded", { source: t(source) }));
-      });
-      if (attempt !== generation.current) {
-        running.stop();
-        return false;
-      }
-      captures.current.get(source)?.stop();
-      const unsubscribe = running.level.subscribe(() => {
-        setLevels((current) => ({ ...current, [source]: running.level.getSnapshot() }));
-      });
-      captures.current.set(source, { level: running.level, stop: () => {
-        unsubscribe();
-        running.stop();
-      } });
-      void listInputDevices(media).then((found) => {
-        if (attempt === generation.current) setDevices(found);
-      }, () => {
-      });
-      return true;
-    } catch (error52) {
-      setCaptureError(t("captureFailed", { source: t(source), message: captureMessage(t, error52) }));
-      return false;
-    }
-  }, [browser, t, view]);
-  const start = (0, import_react.useCallback)(async () => {
-    if (acquiring.current) return;
-    acquiring.current = true;
-    setPreparing(true);
-    const attempt = generation.current;
-    try {
-      setCaptureError(void 0);
-      const sources = { mic: micEnabled, others: othersEnabled };
-      if (sources.mic && !await capture("mic", { kind: "microphone", ...micDevice === "" ? {} : { deviceId: micDevice } })) return;
-      if (sources.others && !await capture("others", othersMode === "display" ? { kind: "display" } : { kind: "device", deviceId: othersDevice })) {
-        stopCaptures();
-        return;
-      }
-      await view.start({ provider: chosenProvider, language: chosenLanguage, sources, ...chosenRefineProvider === "" ? {} : { refineProvider: chosenRefineProvider } });
-      if (attempt !== generation.current) await view.stop();
-      if (view.state.getSnapshot().phase !== "recording") stopCaptures();
-    } finally {
-      acquiring.current = false;
-      setPreparing(false);
-    }
-  }, [
-    capture,
-    chosenLanguage,
-    chosenProvider,
-    chosenRefineProvider,
-    micDevice,
-    micEnabled,
-    othersDevice,
-    othersEnabled,
-    othersMode,
-    stopCaptures,
-    view
-  ]);
-  const stop = (0, import_react.useCallback)(async () => {
-    stopCaptures();
-    await view.stop();
-  }, [stopCaptures, view]);
-  const changeSource = (source, target, accept) => {
-    if (state.phase !== "recording") {
-      accept();
-      return;
-    }
-    if (acquiring.current) return;
-    acquiring.current = true;
-    setPreparing(true);
-    setCaptureError(void 0);
-    void capture(source, target).then((success2) => {
-      if (success2) accept();
-    }).finally(() => {
-      acquiring.current = false;
-      setPreparing(false);
-    });
-  };
-  const busy = preparing || state.phase === "starting" || state.phase === "stopping";
-  const recording = state.phase === "recording";
-  const canStart = !busy && !recording && chosenProvider !== "" && (micEnabled || othersEnabled);
-  const issue2 = state.issue;
-  const error51 = issue2 === void 0 ? state.error : issue2 === "providerFailed" ? t("providerFailed", { message: state.error ?? "" }) : t(issue2);
-  const status = recording ? t("recording") : busy ? t(state.phase === "starting" ? "starting" : "stopping") : state.phase === "stopped" ? t("stopped") : t("idle");
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { className: meeting_default.panel, "data-meeting-tab": true, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.status, role: "status", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: recording ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: status }),
-      state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.muted, children: t("segments", { count: String(state.info.segments) }) }),
-      !state.connected && state.phase !== "idle" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", onClick: () => {
-        view.reconnect();
-      }, children: t("reconnect") })
-    ] }),
-    (error51 !== void 0 || captureError !== void 0) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.error, role: "alert", children: captureError ?? error51 }),
-    !recording && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("hint") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("legend", { className: meeting_default.legend, children: t("sources") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Checkbox, { disabled: recording, checked: micEnabled, onChange: setMicEnabled, label: t("roomMic") }),
-      micEnabled && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { className: meeting_default.select, "aria-label": t("micDevice"), value: micDevice, onChange: (event) => {
-        const deviceId = event.target.value;
-        changeSource("mic", { kind: "microphone", ...deviceId === "" ? {} : { deviceId } }, () => {
-          setMicDevice(deviceId);
-        });
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("micDefault") }),
-        devices.map((device) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: device.deviceId, children: device.label }, device.deviceId))
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Checkbox, { disabled: recording, checked: othersEnabled, onChange: setOthersEnabled, label: t("others") }),
-      othersEnabled && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { className: meeting_default.select, "aria-label": t("others"), value: othersMode, onChange: (event) => {
-        const mode = event.target.value;
-        changeSource("others", mode === "display" ? { kind: "display" } : { kind: "device", deviceId: othersDevice }, () => {
-          setOthersMode(mode);
-        });
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "display", children: t("othersDisplay") }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "device", children: t("othersDevice") })
-      ] }),
-      othersEnabled && othersMode === "device" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", { className: meeting_default.select, "aria-label": t("othersDevice"), value: othersDevice, onChange: (event) => {
-        const deviceId = event.target.value;
-        changeSource("others", { kind: "device", deviceId }, () => {
-          setOthersDevice(deviceId);
-        });
-      }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: t("micDefault") }),
-        devices.map((device) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: device.deviceId, children: device.label }, device.deviceId))
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, role: "status", children: t(environment?.voiceprintProviderId !== void 0 && voiceEnrolled ? "voiceMatchMode" : "allAsOther") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: voiceEnrolled === void 0 ? t("voiceChecking") : voiceEnrolled ? t(environment?.voiceprintProviderId !== void 0 ? "voiceStored" : "voiceStoredInactive") : t("notEnrolled") })
-    ] }),
-    environment?.voiceprintProviderId !== void 0 && !recording && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VoiceEnrollSection, { view, browser, providerId: environment.voiceprintProviderId, onEnrolled: () => setVoiceEnrolled(true), t }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("legend", { className: meeting_default.legend, children: t("provider") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: meeting_default.select, "aria-label": t("provider"), value: chosenProvider, onChange: (event) => {
-        const id = event.target.value;
-        const refine2 = refineProviderFor(id, fileProviders.map((item) => item.id), chosenRefineProvider);
-        setProvider(id);
-        setRefineProvider(refine2);
-        rememberProviders(id, refine2);
-      }, children: (environment?.providers ?? []).map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: item.id, children: item.label }, item.id)) })
-    ] }),
-    fileProviders.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("legend", { className: meeting_default.legend, children: t("refineProvider") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", { className: meeting_default.select, "aria-label": t("refineProvider"), value: chosenRefineProvider, onChange: (event) => {
-        const id = event.target.value;
-        setRefineProvider(id);
-        rememberRefineProvider(id);
-      }, children: fileProviders.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: item.id, children: item.fileLabel }, item.id)) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("fieldset", { className: meeting_default.group, disabled: busy || recording, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("legend", { className: meeting_default.legend, children: t("language") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: meeting_default.actions, role: "radiogroup", "aria-label": t("language"), children: LANGUAGES.map((code) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: chosenLanguage === code ? "primary" : "outline", role: "radio", "aria-checked": chosenLanguage === code, onClick: () => {
-        setLanguage(code);
-        try {
-          globalThis.localStorage?.setItem(LANGUAGE_KEY, code);
-        } catch {
-        }
-      }, children: code === "en" ? t("language_en") : t("language_zh") }, code)) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.actions, children: [
-      recording ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", onClick: () => {
-        void stop();
-      }, children: t("stop") }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "primary", disabled: !canStart, onClick: () => {
-        void start();
-      }, children: busy ? t(state.phase === "starting" ? "starting" : "stopping") : t("start") }),
-      state.phase === "stopped" && state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", onClick: () => {
-        void view.refine(void 0, chosenRefineProvider === "" ? void 0 : chosenRefineProvider);
-      }, children: t("refineButton") })
-    ] }),
-    state.phase === "stopped" && state.info !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("refineHint") }),
-    recording && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.live, children: [
-      ["mic", "others"].filter((source) => state.info?.sources[source]).map((source) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.channel, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.channelName, children: t(source) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: meeting_default.muted, children: [
-          t("uplink"),
-          ": ",
-          t(uplinkKey(state.uplinks[source]))
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meter", { className: meeting_default.meter, min: 0, max: 1, value: levels[source] ?? 0, "aria-label": t("level") })
-      ] }, source)),
-      state.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", { className: meeting_default.partialLine, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.speaker, children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
-        " ",
-        partial2.text
-      ] }, partial2.source)),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("hint") })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeySection, { providers: environment?.providers ?? [], credentials, t }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VocabularySection, { view, phase: state.phase, t }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RecordingsSection, { view, phase: state.phase, t })
-  ] });
-}
-var pad2 = (value) => String(value).padStart(2, "0");
-function formatDuration(ms) {
-  const total = Math.round(ms / 1e3);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total % 3600 / 60);
-  const seconds = pad2(total % 60);
-  return hours > 0 ? `${String(hours)}:${pad2(minutes)}:${seconds}` : `${String(minutes)}:${seconds}`;
-}
-async function saveRecording(url2) {
-  const head = await fetch(url2, { method: "HEAD" });
-  if (!head.ok) return `HTTP ${String(head.status)}`;
-  const link = document.createElement("a");
-  link.href = url2;
-  link.download = "";
-  link.click();
-  return void 0;
-}
-function RecordingsSection({ view, phase, t }) {
-  const [recordings, setRecordings] = (0, import_react.useState)(void 0);
-  const [notice, setNotice] = (0, import_react.useState)(void 0);
-  const reload = phase === "stopped" || phase === "idle" || phase === "failed";
-  (0, import_react.useEffect)(() => {
-    if (!reload) return void 0;
-    let cancelled = false;
-    void view.recordings().then((list) => {
-      if (!cancelled) setRecordings(list);
-    }, () => {
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [reload, view]);
-  if (recordings === void 0) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: meeting_default.keys, open: recordings.length > 0, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { className: meeting_default.legend, children: t("recordings") }),
-    recordings.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("recordingsEmpty") }),
-    recordings.map((recording) => {
-      const when = new Date(recording.startedAt);
-      return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.keyRow, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { className: meeting_default.channelName, children: [
-          t("recordingWhen", { m: String(when.getMonth() + 1), d: String(when.getDate()), HH: pad2(when.getHours()), mm: pad2(when.getMinutes()) }),
-          " \xB7 ",
-          formatDuration(recording.durationMs),
-          " \xB7 ",
-          (recording.bytes / 1e6).toFixed(1),
-          " MB"
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", onClick: () => {
-          setNotice(void 0);
-          void saveRecording(view.recordingUrl(recording.meetingId)).then(
-            (failure) => {
-              if (failure !== void 0) setNotice(t("recordingFailed", { message: failure }));
-            },
-            (error51) => {
-              setNotice(t("recordingFailed", { message: error51 instanceof Error ? error51.message : String(error51) }));
-            }
-          );
-        }, children: t("recordingDownload") })
-      ] }, recording.meetingId);
-    }),
-    notice !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, role: "alert", children: notice })
-  ] });
-}
-function VocabularySection({ view, phase, t }) {
-  const [terms, setTerms] = (0, import_react.useState)(void 0);
-  const [term, setTerm] = (0, import_react.useState)("");
-  const [heardAs, setHeardAs] = (0, import_react.useState)("");
-  const [notice, setNotice] = (0, import_react.useState)(void 0);
-  const refresh = (0, import_react.useCallback)(async () => {
-    try {
-      setTerms(await view.vocabulary());
-    } catch (error51) {
-      setNotice(t("vocabularyFailed", { message: error51 instanceof Error ? error51.message : String(error51) }));
-    }
-  }, [t, view]);
-  (0, import_react.useEffect)(() => {
-    void refresh();
-  }, [phase, refresh]);
-  const act = (work) => {
-    setNotice(void 0);
-    void work.then(refresh, (error51) => {
-      setNotice(t("vocabularyFailed", { message: error51 instanceof Error ? error51.message : String(error51) }));
-    });
-  };
-  const confirmed = terms?.filter((item) => item.status === "confirmed").length ?? 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: meeting_default.keys, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { className: meeting_default.legend, children: t("vocabulary", { count: String(confirmed) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("vocabularyHint") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.keyRow, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: meeting_default.input, "aria-label": t("vocabularyTerm"), placeholder: t("vocabularyTerm"), value: term, onChange: (event) => {
-        setTerm(event.target.value);
-      } }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: meeting_default.input, "aria-label": t("vocabularyHeardAs"), placeholder: t("vocabularyHeardAs"), value: heardAs, onChange: (event) => {
-        setHeardAs(event.target.value);
-      } }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", disabled: term.trim() === "", onClick: () => {
-        act(view.saveVocabularyTerm({ term: term.trim(), heardAs: heardAs.split(/[,，]/u).map((alias) => alias.trim()).filter((alias) => alias !== ""), status: "confirmed" }).then(() => {
-          setTerm("");
-          setHeardAs("");
-        }));
-      }, children: t("vocabularyAdd") })
-    ] }),
-    terms?.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("vocabularyEmpty") }),
-    terms?.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.keyRow, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.channelName, children: item.term }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: item.status === "confirmed" ? meeting_default.ok : meeting_default.muted, children: t(item.status === "confirmed" ? "vocabularyConfirmed" : "vocabularyCandidate") }),
-      item.heardAs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.muted, children: t("vocabularyWas", { list: item.heardAs.join(", ") }) }),
-      item.status === "candidate" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", onClick: () => {
-        act(view.saveVocabularyTerm({ term: item.term, heardAs: item.heardAs, status: "confirmed" }));
-      }, children: t("vocabularyConfirm") }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", onClick: () => {
-        act(view.deleteVocabularyTerm(item.term));
-      }, children: t("vocabularyDelete") })
-    ] }, item.term)),
-    notice !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, role: "alert", children: notice })
-  ] });
-}
-function pcm16ToBase64(frames) {
-  const total = frames.reduce((sum, frame) => sum + frame.byteLength, 0);
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const frame of frames) {
-    bytes.set(new Uint8Array(frame), offset);
-    offset += frame.byteLength;
-  }
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-function VoiceEnrollSection({ view, browser, providerId, onEnrolled, t }) {
-  const [enrolled, setEnrolled] = (0, import_react.useState)(void 0);
-  const [phase, setPhase] = (0, import_react.useState)("idle");
-  const [elapsed, setElapsed] = (0, import_react.useState)(0);
-  const [notice, setNotice] = (0, import_react.useState)(void 0);
-  (0, import_react.useEffect)(() => {
-    let cancelled = false;
-    void view.voiceEnrolled().then((value) => {
-      if (!cancelled) setEnrolled(value);
-    }, () => {
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [view]);
-  const record2 = (0, import_react.useCallback)(async () => {
-    setNotice(void 0);
-    let media;
-    try {
-      media = browser();
-    } catch (error51) {
-      setNotice(t("enrollFailed", { message: captureMessage(t, error51) }));
-      return;
-    }
-    setPhase("recording");
-    setElapsed(0);
-    const chunks = [];
-    let resolveDone;
-    const done = new Promise((resolve) => {
-      resolveDone = resolve;
-    });
-    let running;
-    try {
-      running = await startCapture(media, { kind: "microphone" }, (frame) => {
-        chunks.push(frame);
-        if (chunks.length % FRAMES_PER_SECOND === 0) setElapsed(chunks.length / FRAMES_PER_SECOND);
-        if (chunks.length >= ENROLL_FRAME_COUNT) resolveDone();
-      }, () => {
-        resolveDone();
-      });
-    } catch (error51) {
-      setPhase("idle");
-      setNotice(t("enrollFailed", { message: captureMessage(t, error51) }));
-      return;
-    }
-    await done;
-    running.stop();
-    if (chunks.length < ENROLL_FRAME_COUNT) {
-      setPhase("idle");
-      setNotice(t("captureEnded", { source: t("mic") }));
-      return;
-    }
-    setPhase("saving");
-    try {
-      await view.enrollVoice(providerId, pcm16ToBase64(chunks));
-      setEnrolled(true);
-      onEnrolled();
-      setNotice(t("enrollDone"));
-    } catch (error51) {
-      setNotice(t("enrollFailed", { message: captureMessage(t, error51) }));
-    } finally {
-      setPhase("idle");
-    }
-  }, [browser, providerId, onEnrolled, t, view]);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: meeting_default.keys, open: true, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { className: meeting_default.legend, children: t("enrollTitle") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("headphonesHint") }),
-    enrolled !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: enrolled ? meeting_default.ok : meeting_default.muted, children: enrolled ? t("enrolled") : t("notEnrolled") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, children: t("enrollPrompt") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("blockquote", { className: meeting_default.enrollScript, children: t("enrollScript") }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", disabled: phase !== "idle", onClick: () => {
-      void record2();
-    }, children: phase === "recording" ? t("enrollRecording", { seconds: String(elapsed), total: String(ENROLL_SECONDS) }) : phase === "saving" ? t("enrollSaving") : enrolled === true ? t("enrollAgain") : t("enrollButton") }),
-    notice !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, role: "status", children: notice })
-  ] });
-}
-function uplinkKey(phase) {
-  if (phase === "open") return "uplinkOpen";
-  if (phase === "closed") return "uplinkClosed";
-  return "uplinkConnecting";
-}
-function KeySection({ providers, credentials, t }) {
-  const [states, setStates] = (0, import_react.useState)({});
-  const [drafts, setDrafts] = (0, import_react.useState)({});
-  const [notice, setNotice] = (0, import_react.useState)(void 0);
-  const refs = (0, import_react.useMemo)(() => providers.map((item) => item.credentialRef), [providers]);
-  const refresh = (0, import_react.useCallback)(async () => {
-    const entries = await Promise.all(refs.map(async (ref) => [ref, await credentials.describe(ref)]));
-    setStates(Object.fromEntries(entries));
-  }, [credentials, refs]);
-  (0, import_react.useEffect)(() => {
-    void refresh();
-  }, [refresh]);
-  if (providers.length === 0) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", { className: meeting_default.keys, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", { className: meeting_default.legend, children: t("keys") }),
-    providers.map((item) => {
-      const current = states[item.credentialRef];
-      const draft = drafts[item.credentialRef] ?? "";
-      return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: meeting_default.keyRow, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: meeting_default.channelName, children: item.label }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: current?.configured === true ? meeting_default.ok : meeting_default.muted, children: current?.configured === true ? t("keyConfigured") : t("keyMissing") }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "input",
-          {
-            className: meeting_default.input,
-            type: "password",
-            autoComplete: "off",
-            placeholder: t("keyPlaceholder", { ref: item.credentialRef }),
-            value: draft,
-            disabled: current?.writable === false,
-            onChange: (event) => {
-              setDrafts((all) => ({ ...all, [item.credentialRef]: event.target.value }));
-            }
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_dsh_client_ui_primitives.Button, { variant: "outline", size: "sm", disabled: draft.trim() === "" || current?.writable === false, onClick: () => {
-          void credentials.store(item.credentialRef, draft.trim()).then(async (failure) => {
-            setNotice(failure === void 0 ? t("keySaved") : t("keyFailed", { message: failure }));
-            if (failure === void 0) setDrafts((all) => ({ ...all, [item.credentialRef]: "" }));
-            await refresh();
-          });
-        }, children: t("keySave") })
-      ] }, item.id);
-    }),
-    notice !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { className: meeting_default.muted, role: "status", children: notice })
-  ] });
+function configuredSpeechProvider(providers, preferred) {
+  return preferred.find((id) => providers.some((provider) => provider.id === id)) ?? providers[0]?.id ?? "";
 }
 
-// ../packages/ui-meeting/src/client/MeetingView.tsx
-var import_react3 = require("react");
-
-// ../packages/ui-meeting/src/client/meeting-turn-model.ts
-function orderedMeetingSegments(segments) {
-  return [...segments].sort((left, right) => left.startMs - right.startMs || left.seq - right.seq);
-}
-function meetingTurnItems(snapshot) {
-  return snapshot.meetings.flatMap((meeting) => orderedMeetingSegments(meeting.segments).map((segment) => ({
-    kind: "human",
-    id: `${meeting.meetingId}:${segment.seq}`,
-    meetingId: meeting.meetingId,
-    createdAt: meeting.startedAt + segment.startMs,
-    segment
-  }))).sort((left, right) => left.createdAt - right.createdAt || left.segment.seq - right.segment.seq);
-}
-function assistTimeline(snapshot, records) {
-  const meetingIds = new Set(snapshot.meetings.map((meeting) => meeting.meetingId));
-  return [...meetingTurnItems(snapshot), ...records.filter((record2) => meetingIds.has(record2.meetingId))].sort((left, right) => left.createdAt - right.createdAt);
-}
-var MERGE_GAP_MS = 2e3;
-function transcriptRows(segments) {
-  const rows = [];
-  let source;
-  for (const segment of orderedMeetingSegments(segments)) {
-    const part = { key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text };
-    const last = rows.at(-1);
-    if (last !== void 0 && last.speaker === segment.speaker && source === segment.source && segment.startMs - last.endMs <= MERGE_GAP_MS) {
-      rows[rows.length - 1] = { ...last, endMs: Math.max(last.endMs, segment.endMs), text: `${last.text} ${segment.text}`, parts: [...last.parts, part] };
-      continue;
-    }
-    rows.push({ key: part.key, speaker: segment.speaker, startMs: segment.startMs, endMs: segment.endMs, text: segment.text, parts: [part] });
-    source = segment.source;
-  }
-  return rows;
-}
-function playbackTimeline(segments) {
-  return orderedMeetingSegments(segments).map((segment) => ({ key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text })).sort((a, b) => a.startMs - b.startMs);
-}
-function sentenceIndexAt(timeline, ms) {
-  let low = 0;
-  let high = timeline.length;
-  while (low < high) {
-    const middle = low + high >>> 1;
-    if (timeline[middle].startMs <= ms) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
-}
-
-// ../packages/ui-meeting/src/client/MeetingPlayer.tsx
-var import_react2 = require("react");
-var import_jsx_runtime2 = require("react/jsx-runtime");
-var SPEEDS = [1, 1.25, 1.5, 2];
-var positionOf = (audio) => (audio?.currentTime ?? 0) * 1e3;
-function useMeetingPlayer(meetings, source, reloadKey) {
-  const audio = (0, import_react2.useRef)(null);
-  const [recordings, setRecordings] = (0, import_react2.useState)([]);
-  const [chosen, setChosen] = (0, import_react2.useState)(void 0);
-  const [activeKey, setActiveKey] = (0, import_react2.useState)(void 0);
-  const [playing, setPlaying] = (0, import_react2.useState)(false);
-  const [oneByOne, setOneByOne] = (0, import_react2.useState)(false);
-  const [error51, setError] = (0, import_react2.useState)(void 0);
-  const pendingStart = (0, import_react2.useRef)(void 0);
-  const stopAt = (0, import_react2.useRef)(void 0);
-  (0, import_react2.useEffect)(() => {
-    if (source === void 0) return;
-    let cancelled = false;
-    void source.list().then(
-      (list) => {
-        if (!cancelled) setRecordings(list);
-      },
-      (failure) => {
-        if (!cancelled) setError(failure instanceof Error ? failure.message : String(failure));
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [source, reloadKey]);
-  const meetingId = chosen !== void 0 && recordings.some((recording) => recording.meetingId === chosen) ? chosen : recordings.at(-1)?.meetingId;
-  const segments = meetings.find((meeting) => meeting.meetingId === meetingId)?.segments;
-  const timeline = (0, import_react2.useMemo)(() => playbackTimeline(segments ?? []), [segments]);
-  const src = meetingId === void 0 ? void 0 : source?.url(meetingId);
-  const sync = (0, import_react2.useCallback)(() => {
-    const ms = positionOf(audio.current);
-    setActiveKey(timeline[sentenceIndexAt(timeline, ms)]?.key);
-    if (stopAt.current !== void 0 && ms >= stopAt.current) {
-      stopAt.current = void 0;
-      audio.current?.pause();
-    }
-  }, [timeline]);
-  (0, import_react2.useEffect)(() => {
-    if (!playing) return;
-    let frame = requestAnimationFrame(function tick() {
-      sync();
-      frame = requestAnimationFrame(tick);
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [playing, sync]);
-  const start = (0, import_react2.useCallback)((element) => {
-    void element.play().catch((failure) => {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    });
-  }, []);
-  const stopFor = (0, import_react2.useCallback)((sentence) => {
-    stopAt.current = oneByOne ? sentence?.endMs : void 0;
-  }, [oneByOne]);
-  const playFrom = (0, import_react2.useCallback)((target, ms) => {
-    const element = audio.current;
-    if (element === null) return;
-    setError(void 0);
-    if (target !== meetingId) {
-      const next = playbackTimeline(meetings.find((meeting) => meeting.meetingId === target)?.segments ?? []);
-      stopFor(next[sentenceIndexAt(next, ms)]);
-      pendingStart.current = ms;
-      setChosen(target);
-      return;
-    }
-    stopFor(timeline[sentenceIndexAt(timeline, ms)]);
-    if (element.readyState === 0) {
-      pendingStart.current = ms;
-      start(element);
-      return;
-    }
-    element.currentTime = ms / 1e3;
-    start(element);
-    sync();
-  }, [meetingId, meetings, start, stopFor, sync, timeline]);
-  const step = (0, import_react2.useCallback)((direction) => {
-    if (meetingId === void 0) return;
-    const index = sentenceIndexAt(timeline, positionOf(audio.current));
-    const target = timeline[Math.max(0, index + direction)];
-    if (target !== void 0) playFrom(meetingId, target.startMs);
-  }, [meetingId, playFrom, timeline]);
-  const toggle = (0, import_react2.useCallback)(() => {
-    const element = audio.current;
-    if (element === null) return;
-    if (!element.paused) {
-      element.pause();
-      return;
-    }
-    setError(void 0);
-    const ms = positionOf(element);
-    const index = sentenceIndexAt(timeline, ms);
-    const current = timeline[index];
-    if (oneByOne && (current === void 0 || ms >= current.endMs - 50)) {
-      step(1);
-      return;
-    }
-    stopFor(current);
-    start(element);
-  }, [oneByOne, start, step, stopFor, timeline]);
-  const audioEvents = (0, import_react2.useMemo)(() => ({
-    onLoadedMetadata: () => {
-      const element = audio.current;
-      const ms = pendingStart.current;
-      if (element === null || ms === void 0) return;
-      pendingStart.current = void 0;
-      element.currentTime = ms / 1e3;
-      start(element);
-    },
-    onPlay: () => {
-      setPlaying(true);
-    },
-    onPause: () => {
-      setPlaying(false);
-      sync();
-    },
-    onSeeked: sync,
-    onError: () => {
-      setPlaying(false);
-      setError(audio.current?.error?.message || `code ${String(audio.current?.error?.code ?? 0)}`);
-    }
-  }), [start, sync]);
-  const choose = (0, import_react2.useCallback)((target) => {
-    pendingStart.current = void 0;
-    stopAt.current = void 0;
-    setActiveKey(void 0);
-    setError(void 0);
-    setChosen(target);
-  }, []);
-  const canPlay = (0, import_react2.useCallback)((target) => recordings.some((recording) => recording.meetingId === target), [recordings]);
-  return { audio, recordings, meetingId, src, activeKey, playing, oneByOne, error: error51, setOneByOne, choose, canPlay, playFrom, step, toggle, audioEvents };
-}
-var pad = (value) => String(value).padStart(2, "0");
-function clock(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1e3));
-  const hours = Math.floor(seconds / 3600);
-  const body = `${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
-  return hours > 0 ? `${String(hours)}:${body}` : body;
-}
-function Glyph({ d }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("svg", { width: "14", height: "14", viewBox: "0 0 14 14", fill: "currentColor", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d }) });
-}
-function MeetingPlayerBar({ player, t }) {
-  const { audio, recordings, meetingId, src } = player;
-  const [positionMs, setPositionMs] = (0, import_react2.useState)(0);
-  const [speed, setSpeed] = (0, import_react2.useState)(1);
-  const durationMs = recordings.find((recording) => recording.meetingId === meetingId)?.durationMs ?? 0;
-  (0, import_react2.useEffect)(() => {
-    if (audio.current !== null) audio.current.playbackRate = speed;
-  }, [audio, speed, src]);
-  if (src === void 0) return null;
-  const update = () => {
-    setPositionMs((audio.current?.currentTime ?? 0) * 1e3);
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: meeting_default.player, role: "group", "aria-label": t("recordings"), children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      "audio",
-      {
-        ref: audio,
-        src,
-        preload: "metadata",
-        ...player.audioEvents,
-        onTimeUpdate: () => {
-          update();
-          player.audioEvents.onSeeked();
-        },
-        onSeeked: () => {
-          update();
-          player.audioEvents.onSeeked();
-        },
-        onLoadedMetadata: () => {
-          update();
-          player.audioEvents.onLoadedMetadata();
-        }
-      }
-    ),
-    recordings.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("select", { className: meeting_default.playerRecording, "aria-label": t("playerRecording"), title: t("playerRecording"), value: meetingId, onChange: (event) => {
-      const id = event.target.value;
-      setPositionMs(0);
-      player.choose(id);
-      audio.current?.closest("[data-meeting-view]")?.querySelector(`[data-meeting-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
-    }, children: recordings.map((recording, index) => {
-      const when = new Date(recording.startedAt);
-      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value: recording.meetingId, children: [
-        t("playerPart", { n: String(index + 1) }),
-        " \xB7 ",
-        t("recordingWhen", { m: String(when.getMonth() + 1), d: String(when.getDate()), HH: pad(when.getHours()), mm: pad(when.getMinutes()) }),
-        " \xB7 ",
-        clock(recording.durationMs)
-      ] }, recording.meetingId);
-    }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerPrevious"), title: t("playerPrevious"), onClick: () => {
-      player.step(-1);
-    }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: "M2 2h2v10H2zM12 2v10L5 7z" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: `${meeting_default.playerButton} ${meeting_default.playerPrimary}`, "aria-label": t(player.playing ? "playerPause" : "playerPlay"), title: t(player.playing ? "playerPause" : "playerPlay"), onClick: player.toggle, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: player.playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1.5v11L12 7z" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: meeting_default.playerButton, "aria-label": t("playerNext"), title: t("playerNext"), onClick: () => {
-      player.step(1);
-    }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { d: "M10 2h2v10h-2zM2 2v10l7-5z" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      "input",
-      {
-        type: "range",
-        className: meeting_default.playerSeek,
-        "aria-label": t("playerSeek"),
-        min: 0,
-        max: durationMs,
-        step: 1e3,
-        value: Math.min(positionMs, durationMs),
-        onChange: (event) => {
-          if (audio.current !== null) audio.current.currentTime = Number(event.target.value) / 1e3;
-          setPositionMs(Number(event.target.value));
-        }
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: meeting_default.playerTime, children: [
-      clock(positionMs),
-      " / ",
-      clock(durationMs)
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("select", { className: meeting_default.playerSelect, "aria-label": t("playerSpeed"), value: speed, onChange: (event) => {
-      setSpeed(Number(event.target.value));
-    }, children: SPEEDS.map((value) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value, children: [
-      value,
-      "\xD7"
-    ] }, value)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: meeting_default.playerToggle, title: t("playerSentenceHint"), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", checked: player.oneByOne, onChange: (event) => {
-        player.setOneByOne(event.target.checked);
-      } }),
-      t("playerSentence")
-    ] }),
-    player.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: meeting_default.playerError, role: "alert", children: t("playerFailed", { message: player.error }) })
-  ] });
-}
-
-// ../packages/ui-meeting/src/client/MeetingView.tsx
-var import_jsx_runtime3 = require("react/jsx-runtime");
-var pad3 = (value) => String(value).padStart(2, "0");
-function formatClock(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1e3));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  return hours > 0 ? `${String(hours)}:${pad3(minutes)}:${pad3(seconds % 60)}` : `${String(minutes)}:${pad3(seconds % 60)}`;
-}
-function speakerClasses(speaker) {
-  const palette = [meeting_default.speaker1, meeting_default.speaker2, meeting_default.speaker3, meeting_default.speaker4];
-  const index = Number.parseInt(speaker.replace(/^S/u, ""), 10);
-  const colour = speaker === "me" ? meeting_default.speakerMe : palette[(Number.isFinite(index) && index > 0 ? index - 1 : 0) % palette.length];
-  return [meeting_default.speaker, colour].filter((value) => value !== void 0).join(" ");
-}
-function MeetingView2({ useTranscript, useMeetingState, onRefine, recordings, t }) {
-  const snapshot = useTranscript((value) => value);
-  const live = useMeetingState((value) => value);
-  const end = (0, import_react3.useRef)(null);
-  const lastCount = snapshot.meetings.reduce((sum, meeting) => sum + meeting.segments.length, 0);
-  (0, import_react3.useEffect)(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [lastCount, live.partials]);
-  const stopped = snapshot.meetings.filter((meeting) => meeting.stoppedAt !== void 0).length;
-  const player = useMeetingPlayer(snapshot.meetings, recordings, `${String(stopped)}:${live.phase}`);
-  const view = (0, import_react3.useRef)(null);
-  (0, import_react3.useEffect)(() => {
-    if (player.activeKey !== void 0) view.current?.querySelector('[data-playing="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [player.activeKey]);
-  if (snapshot.meetings.length === 0 && live.info === void 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: meeting_default.emptyView, "data-meeting-view": true, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { children: t("noTranscript") }) });
-  }
-  const activeId = live.phase === "recording" ? live.info?.id : void 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { ref: view, className: meeting_default.view, "data-meeting-view": true, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(MeetingPlayerBar, { player, t }),
-    snapshot.meetings.map((meeting) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(MeetingBlock, { meeting, live: meeting.meetingId === activeId, player, t, ...onRefine === void 0 ? {} : { onRefine }, children: meeting.meetingId === activeId && live.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: meeting_default.rowPartial, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: speakerClasses(partial2.speaker), children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.text, children: partial2.text })
-    ] }, partial2.source)) }, meeting.meetingId)),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { ref: end })
-  ] });
-}
-function MeetingBlock({ meeting, live, player, children, onRefine, t }) {
-  const rows = (0, import_react3.useMemo)(() => transcriptRows(meeting.segments), [meeting.segments]);
-  const playable = player.canPlay(meeting.meetingId);
-  const activeKey = player.meetingId === meeting.meetingId ? player.activeKey : void 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("section", { className: meeting_default.meeting, "data-meeting-id": meeting.meetingId, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("header", { className: meeting_default.meetingHeader, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: live ? meeting_default.recordingDot : meeting_default.idleDot, "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: meeting.providerLabel }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("durationLabel", { time: new Date(meeting.startedAt).toLocaleTimeString() }) }),
-      meeting.stoppedAt !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("stopped") }),
-      playable && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
-        if (player.meetingId === meeting.meetingId && player.playing) player.toggle();
-        else player.playFrom(meeting.meetingId, 0);
-      }, children: t(player.meetingId === meeting.meetingId && player.playing ? "playerPause" : "playerPlayRecording") }),
-      meeting.error !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: meeting.error }),
-      meeting.refinement?.state === "running" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, role: "status", children: t("refineRunning", { provider: meeting.refinement.providerLabel }) }),
-      meeting.refinement?.state === "done" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: meeting.refinement.upToMs === void 0 ? t("refineDone", { provider: meeting.refinement.providerLabel }) : t("refineUpTo", { provider: meeting.refinement.providerLabel, time: formatClock(meeting.refinement.upToMs) }) }),
-      meeting.stoppedAt !== void 0 && meeting.refinement?.state !== "running" && onRefine !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.muted, onClick: () => {
-        onRefine(meeting.meetingId);
-      }, children: t("refineButton") }),
-      meeting.refinement?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: t("refineFailed", { message: meeting.refinement.error ?? "" }) }),
-      meeting.correction?.upToMs !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.muted, children: t("correctedUpTo", { time: formatClock(meeting.correction.upToMs) }) }),
-      meeting.correction?.state === "failed" && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.error, children: t("correctFailed", { message: meeting.correction.error ?? "" }) })
-    ] }),
-    rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: row.speaker === "me" ? meeting_default.rowMe : meeting_default.row, "data-active": row.parts.some((part) => part.key === activeKey), children: [
-      playable ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", className: meeting_default.clockButton, "aria-label": t("playerPlayFrom", { time: formatClock(row.startMs) }), onClick: () => {
-        player.playFrom(meeting.meetingId, row.startMs);
-      }, children: formatClock(row.startMs) }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.clock, children: formatClock(row.startMs) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: speakerClasses(row.speaker), children: row.speaker === "me" ? t("me") : row.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: meeting_default.text, children: row.parts.map((part, index) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_react3.Fragment, { children: [
-        index > 0 && " ",
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-          "span",
-          {
-            className: [playable ? meeting_default.sentence : void 0, part.key === activeKey ? meeting_default.sentenceActive : void 0].filter((value) => value !== void 0).join(" ") || void 0,
-            "data-playing": part.key === activeKey,
-            onClick: playable ? () => {
-              if (window.getSelection()?.isCollapsed !== false) player.playFrom(meeting.meetingId, part.startMs);
-            } : void 0,
-            children: part.text
-          }
-        )
-      ] }, part.key)) })
-    ] }, row.key)),
-    children
-  ] });
-}
-
-// ../packages/ui-meeting/src/client/AssistView.tsx
-var import_react7 = require("react");
-
-// ../packages/ui-meeting/src/client/AssistModelSelect.tsx
-var import_react5 = require("react");
-
-// ../packages/ui-meeting/src/client/AssistDropdown.tsx
-var import_react4 = require("react");
-var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
-
-// ../packages/ui-meeting/src/client/assist.module.css
-var css2 = '.lHdAja_view {\n  color: var(--dsw-alias-label-primary);\n  padding: 20px;\n  font-size: 14px;\n}\n\n.lHdAja_toolbar {\n  border-bottom: .5px solid var(--dsw-alias-border-l2);\n  flex-wrap: wrap;\n  justify-content: space-between;\n  align-items: center;\n  gap: 12px;\n  padding-bottom: 16px;\n  display: flex;\n}\n\n.lHdAja_controls {\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-module-platform);\n  border-radius: 12px;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px;\n  margin-left: auto;\n  padding: 3px;\n  display: flex;\n}\n\n.lHdAja_choice {\n  max-width: 220px;\n  min-height: 30px;\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  cursor: pointer;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  align-items: center;\n  gap: 6px;\n  padding: 5px 8px;\n  font-size: 11px;\n  display: inline-flex;\n}\n\n.lHdAja_choice:hover, .lHdAja_choice[aria-expanded="true"] {\n  background: var(--dsw-alias-bg-base);\n}\n\n.lHdAja_choice:focus-visible {\n  outline: 2px solid var(--dsw-alias-link);\n  outline-offset: 1px;\n}\n\n.lHdAja_choice:disabled {\n  opacity: .5;\n  cursor: wait;\n}\n\n.lHdAja_choiceLabel {\n  color: var(--dsw-alias-label-secondary);\n  white-space: nowrap;\n}\n\n.lHdAja_choiceValue {\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-weight: 500;\n  overflow: hidden;\n}\n\n.lHdAja_chevron {\n  border-bottom: 1.5px solid;\n  border-right: 1.5px solid;\n  flex: none;\n  width: 5px;\n  height: 5px;\n  margin: -3px 2px 0 1px;\n  transform: rotate(45deg);\n}\n\n.lHdAja_controls > span + span {\n  border-left: 1px solid var(--dsw-alias-border-l2);\n  padding-left: 2px;\n}\n\n.lHdAja_toolbar [role="status"], .lHdAja_empty {\n  color: var(--dsw-alias-label-secondary);\n}\n\n.lHdAja_textTest {\n  color: var(--dsw-alias-label-secondary);\n  margin: 8px 0;\n  font-size: 12px;\n}\n\n.lHdAja_textTest textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-height: 64px;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  border: 1px solid var(--dsw-alias-border-l2);\n  font: inherit;\n  border-radius: 8px;\n  margin: 8px 0;\n  padding: 8px;\n  display: block;\n}\n\n.lHdAja_textTest button {\n  border: 1px solid var(--dsw-alias-border-l2);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n  font: inherit;\n  cursor: pointer;\n  border-radius: 6px;\n  padding: 6px 10px;\n}\n\n.lHdAja_timeline {\n  flex-direction: column;\n  gap: 24px;\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 24px 0;\n  display: flex;\n}\n\n.lHdAja_human, .lHdAja_ai {\n  box-sizing: border-box;\n  min-width: 0;\n  max-width: min(85%, 680px);\n}\n\n.lHdAja_human {\n  background: var(--dsw-alias-bg-base);\n  align-self: flex-start;\n}\n\n.lHdAja_ai {\n  align-self: flex-end;\n}\n\n.lHdAja_human header, .lHdAja_ai header {\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 8px;\n  display: flex;\n}\n\n.lHdAja_human time, .lHdAja_ai time, .lHdAja_ai small {\n  color: var(--dsw-alias-label-secondary);\n  font-size: 12px;\n}\n\n.lHdAja_human p, .lHdAja_aiBody {\n  background: var(--dsw-alias-bg-module-platform);\n  border: .5px solid var(--dsw-alias-border-l2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  border-radius: 16px;\n  margin: 6px 0 0;\n  padding: 14px 18px;\n  line-height: 1.75;\n}\n\n.lHdAja_human p {\n  border-top-left-radius: 4px;\n}\n\n.lHdAja_human[data-assist-speaker="me"] p {\n  background: var(--dsw-alias-state-business-tertiary);\n}\n\n.lHdAja_human[data-assist-speaker="me"] strong {\n  color: var(--dsw-alias-label-primary-bluish);\n}\n\n.lHdAja_ai {\n  max-width: min(95%, 860px);\n}\n\n.lHdAja_aiBody {\n  white-space: normal;\n  border-top-right-radius: 4px;\n}\n\n.lHdAja_aiBody pre {\n  max-width: 100%;\n  overflow-x: auto;\n}\n\n.lHdAja_ai header {\n  justify-content: flex-end;\n}\n\n.lHdAja_ai small {\n  text-align: right;\n  margin-top: 6px;\n  display: block;\n}\n\n.lHdAja_human header, .lHdAja_ai header {\n  padding: 0 4px;\n}\n\n@media (width <= 600px) {\n  .lHdAja_view {\n    padding: 12px;\n  }\n\n  .lHdAja_human, .lHdAja_ai {\n    max-width: 95%;\n  }\n}\n';
-if (typeof document !== "undefined") {
-  const tag = document.createElement("style");
-  tag.dataset.plugin = "dsh-meeting-mode";
-  tag.textContent = css2;
-  document.head.appendChild(tag);
-}
-var assist_default = { "ai": "lHdAja_ai", "aiBody": "lHdAja_aiBody", "chevron": "lHdAja_chevron", "choice": "lHdAja_choice", "choiceLabel": "lHdAja_choiceLabel", "choiceValue": "lHdAja_choiceValue", "controls": "lHdAja_controls", "empty": "lHdAja_empty", "human": "lHdAja_human", "textTest": "lHdAja_textTest", "timeline": "lHdAja_timeline", "toolbar": "lHdAja_toolbar", "view": "lHdAja_view" };
-
-// ../packages/ui-meeting/src/client/AssistDropdown.tsx
-var import_jsx_runtime4 = require("react/jsx-runtime");
-function AssistDropdown({ label, value, selectedId, items, onSelect, disabled = false }) {
-  const [open, setOpen] = (0, import_react4.useState)(false);
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-    import_dsh_client_ui_primitives2.Menu,
-    {
-      open,
-      portal: true,
-      side: "bottom",
-      compact: true,
-      items,
-      selectedId,
-      onClose: () => {
-        setOpen(false);
-      },
-      onSelect: (id) => {
-        setOpen(false);
-        onSelect(id);
-      },
-      anchor: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
-        "button",
-        {
-          type: "button",
-          className: assist_default.choice,
-          "aria-label": label,
-          "aria-expanded": open,
-          disabled,
-          onClick: () => {
-            setOpen((value2) => !value2);
-          },
-          children: [
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: assist_default.choiceLabel, children: label }),
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: assist_default.choiceValue, children: value }),
-            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { "aria-hidden": "true", className: assist_default.chevron })
-          ]
-        }
-      )
-    }
-  );
-}
-
-// ../packages/ui-meeting/src/client/AssistModelSelect.tsx
-var import_jsx_runtime5 = require("react/jsx-runtime");
-function AssistModelSelect({ assistant, catalog, select, t }) {
-  const [busy, setBusy] = (0, import_react5.useState)(false);
-  const choices = catalog?.groups.flatMap((group) => group.models.map((model) => ({
-    key: JSON.stringify([group.id, model.id]),
-    group,
-    model
-  }))) ?? [];
-  const selected = assistant.model ?? assistant.defaultModel;
-  const current = choices.find((choice) => choice.group.id === selected?.provider && choice.model.id === selected.model);
-  const defaultChoice = choices.find((choice) => choice.group.id === assistant.defaultModel?.provider && choice.model.id === assistant.defaultModel.model);
-  const defaultLabel = defaultChoice?.model.name ?? assistant.defaultModel?.model ?? t("assistModelChat");
-  const reasoning = current?.model.reasoning;
-  const modelItems = [{ id: "", label: t("assistModelDefault", { model: defaultLabel }) }];
-  for (const group of catalog?.groups ?? []) {
-    modelItems.push({ type: "label", id: `${group.id}-label`, text: group.name });
-    for (const model of group.models) modelItems.push({ id: JSON.stringify([group.id, model.id]), label: model.name });
-  }
-  if (assistant.model && !current) modelItems.push({
-    id: JSON.stringify([assistant.model.provider, assistant.model.model]),
-    label: assistant.model.model
-  });
-  const modelValue = !catalog ? t("assistModelLoading") : assistant.model ? current?.model.name ?? assistant.model.model : t("assistModelDefault", { model: defaultLabel });
-  const change = (selection) => {
-    setBusy(true);
-    void select(selection).finally(() => {
-      setBusy(false);
-    });
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-      AssistDropdown,
-      {
-        label: t("assistModel"),
-        value: modelValue,
-        selectedId: assistant.model ? JSON.stringify([assistant.model.provider, assistant.model.model]) : "",
-        items: modelItems,
-        disabled: busy || !catalog,
-        onSelect: (id) => {
-          if (id === "") {
-            change(null);
-            return;
-          }
-          const choice = choices.find((item) => item.key === id);
-          if (choice) change({ provider: choice.group.id, model: choice.model.id });
-        }
-      }
-    ),
-    reasoning && selected && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-      AssistDropdown,
-      {
-        label: t("assistReasoning"),
-        value: reasoning.efforts.find((effort) => effort.id === (selected.reasoningEffort ?? reasoning.defaultEffort))?.name ?? t("assistProviderDefault"),
-        selectedId: selected.reasoningEffort ?? reasoning.defaultEffort ?? "",
-        disabled: busy,
-        items: [
-          ...!reasoning.defaultEffort ? [{ id: "", label: t("assistProviderDefault") }] : [],
-          ...reasoning.efforts.map((effort) => ({ id: effort.id, label: effort.name }))
-        ],
-        onSelect: (id) => {
-          change({
-            provider: selected.provider,
-            model: selected.model,
-            ...id === "" ? {} : { reasoningEffort: id }
-          });
-        }
-      }
-    )
-  ] });
-}
-
-// ../packages/ui-meeting/src/client/AssistToolbar.tsx
-var import_jsx_runtime6 = require("react/jsx-runtime");
-function AssistToolbar({ mode, setMode, connected, children, t }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("header", { className: assist_default.toolbar, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { role: "status", children: t(connected ? "assistRunning" : "assistUnavailable") }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: assist_default.controls, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-        AssistDropdown,
-        {
-          label: t("assistMode"),
-          value: t(mode === "observe" ? "assistObserve" : "assistInstant"),
-          selectedId: mode,
-          items: [{ id: "observe", label: t("assistObserve") }, { id: "instant", label: t("assistInstant") }],
-          onSelect: (id) => {
-            if (id === "observe" || id === "instant") setMode(id);
-          }
-        }
-      ),
-      children
-    ] })
-  ] });
-}
-
-// ../packages/ui-meeting/src/client/AssistBubble.tsx
-var import_react6 = require("react");
-var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime7 = require("react/jsx-runtime");
-function AssistHumanBubble({ item, t }) {
-  const label = item.segment.speaker === "me" ? t("me") : item.segment.speaker.replace(/^S(\d+)$/, "Speaker $1") || t("assistUnknown");
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: assist_default.human, "data-assist-side": "human", "data-assist-speaker": item.segment.speaker === "me" ? "me" : "other", "data-assist-id": item.id, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: label }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { children: item.segment.text })
-  ] });
-}
-function AssistAIBubble({ item, t }) {
-  const labels = (0, import_react6.useMemo)(() => ({ code: { copyLabel: t("assistCodeCopy"), copiedLabel: t("assistCodeCopied") }, footnotes: t("assistFootnotes") }), [t]);
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("article", { className: assist_default.ai, "data-assist-side": "ai", "data-assist-id": item.id, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("header", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("strong", { children: t("assistAI") }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: assist_default.aiBody, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(import_dsh_client_ui_primitives3.MarkdownText, { text: item.text, streaming: item.status === "pending", variant: "compact", labels }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("small", { children: [
-      t(item.kind === "observation" ? "assistObserve" : "assistInstant"),
-      " \xB7 ",
-      t(`assistStatus_${item.status}`)
-    ] })
-  ] });
-}
-
-// ../packages/ui-meeting/src/client/AssistTimeline.tsx
-var import_jsx_runtime8 = require("react/jsx-runtime");
-function AssistTimeline({ items, t }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: assist_default.timeline, "data-assist-timeline": true, children: items.map((item) => item.kind === "human" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistHumanBubble, { item, t }, `human:${item.id}`) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(AssistAIBubble, { item, t }, `ai:${item.id}`)) });
-}
-
-// ../packages/ui-meeting/src/client/AssistView.tsx
-var import_jsx_runtime9 = require("react/jsx-runtime");
-function AssistView({ useTranscript, useAssistantRecords, useAssistant, live, t }) {
-  (0, import_react7.useEffect)(() => live?.mount(), [live]);
-  const [catalog, setCatalog] = (0, import_react7.useState)(null);
-  const [catalogError, setCatalogError] = (0, import_react7.useState)(null);
-  const [testText, setTestText] = (0, import_react7.useState)("");
-  const [testBusy, setTestBusy] = (0, import_react7.useState)(false);
-  const [testError, setTestError] = (0, import_react7.useState)(null);
-  (0, import_react7.useEffect)(() => {
-    if (!live) return;
+// packages/ui-meeting/src/client/speech-services.ts
+var NO_PROVIDERS = [];
+function useSpeechServices(loadEnvironment, credentials, enabled) {
+  const [lookup, setLookup] = (0, import_react12.useState)();
+  const [attempt, retryLookup] = (0, import_react12.useState)(0);
+  const [recognition, setRecognition] = (0, import_react12.useState)(rememberedProvider);
+  const [refine2, setRefine] = (0, import_react12.useState)(rememberedRefineProvider);
+  (0, import_react12.useEffect)(() => {
+    if (!enabled) return;
     let active = true;
-    void live.loadModels().then(
-      (value) => {
-        if (active) {
-          setCatalog(value);
-          setCatalogError(null);
-        }
-      },
-      (error51) => {
-        if (active) setCatalogError(String(error51));
-      }
-    );
+    void loadEnvironment().then(async (environment2) => {
+      const refs = [...new Set(environment2.providers.map((provider) => provider.credentialRef))];
+      const entries = await Promise.all(refs.map(async (ref) => [ref, await credentials.describe(ref)]));
+      if (active) setLookup({ environment: environment2, states: Object.fromEntries(entries) });
+    }).catch(() => {
+      if (active) setLookup("failed");
+    });
     return () => {
       active = false;
     };
-  }, [live]);
-  const snapshot = useTranscript((value) => value);
-  const records = useAssistantRecords((value) => value);
-  const assistant = useAssistant((value) => value);
-  const mode = assistant.mode;
-  const items = (0, import_react7.useMemo)(() => assistTimeline(snapshot, records), [snapshot, records]);
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("section", { className: assist_default.view, "data-assist-view": true, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistToolbar, { mode, connected: live !== void 0, setMode: (value) => {
-      void live?.setMode(value);
-    }, t, children: live && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistModelSelect, { assistant, catalog, select: live.selectModel, t }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { className: assist_default.empty, children: [
-      t("assistContext", { count: assistant.contextSources ?? 0 }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("br", {}),
-      t("assistReplyStyle", { sentences: assistant.replyPreferences?.maxSentences ?? 4, words: assistant.replyPreferences?.maxWords ?? 65 })
-    ] }),
-    live?.testQuestion && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("details", { className: assist_default.textTest, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("summary", { children: t("assistTextTest") }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("textarea", { "aria-label": t("assistTestQuestion"), value: testText, maxLength: 4e3, onChange: (event) => setTestText(event.target.value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("button", { type: "button", disabled: testBusy || !testText.trim(), onClick: () => {
-        setTestBusy(true);
-        setTestError(null);
-        void live.testQuestion(testText).then(() => setTestText("")).catch((error51) => setTestError(String(error51))).finally(() => setTestBusy(false));
-      }, children: t("assistTestSend") }),
-      testError && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: testError })
-    ] }),
-    catalogError && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: catalogError }),
-    assistant.error && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", children: assistant.error }),
-    items.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { className: assist_default.empty, children: t("assistEmpty") }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(AssistTimeline, { items, t })
-  ] });
+  }, [enabled, loadEnvironment, credentials, attempt]);
+  const current = lookup === "failed" ? void 0 : lookup;
+  const environment = current?.environment;
+  const providers = environment?.providers ?? NO_PROVIDERS;
+  const states = current?.states ?? {};
+  const configured = providers.filter((provider) => states[provider.credentialRef]?.configured === true);
+  const configuredRefine = configured.filter((provider) => provider.fileLabel !== void 0);
+  const recognitionId = configuredSpeechProvider(configured, [recognition, environment?.defaultProvider]);
+  const refineId = configuredSpeechProvider(configuredRefine, [refine2, environment?.refineProvider, recognitionId]);
+  function select(kind, id) {
+    if (kind === "refine") {
+      setRefine(id);
+      rememberRefineProvider(id);
+    } else {
+      setRecognition(id);
+      rememberProvider(id);
+    }
+  }
+  async function save(provider, key, kind) {
+    if (await credentials.store(provider.credentialRef, key) !== void 0) return false;
+    setLookup((prior) => prior !== void 0 && prior !== "failed" ? { ...prior, states: { ...prior.states, [provider.credentialRef]: { configured: true, writable: true } } } : prior);
+    select(kind, provider.id);
+    return true;
+  }
+  return {
+    providers,
+    states,
+    recognitionId,
+    refineId,
+    select,
+    save,
+    loading: lookup === void 0,
+    failed: lookup === "failed",
+    retry: () => {
+      setLookup(void 0);
+      retryLookup((value) => value + 1);
+    }
+  };
 }
 
-// ../packages/ui-meeting/src/client/MeetingIcon.tsx
-var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime10 = require("react/jsx-runtime");
-function MeetingIcon({ size = 20, className }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(import_dsh_client_ui_primitives4.IconMicrophoneOutlineRegular, { size, className });
-}
-
-// src/shell.module.css
-var css3 = '.meeting-shell {\n  z-index: 30;\n  pointer-events: auto;\n  background: var(--dsw-alias-bg-base, #fff);\n  color: var(--dsw-alias-label-primary, #222);\n  --meeting-border: var(--dsw-alias-border-l2, #e4e6eb);\n  font: 14px / 1.45 -apple-system, BlinkMacSystemFont, sans-serif;\n  display: flex;\n  position: absolute;\n  inset: 0;\n  overflow: hidden;\n}\n\n.meeting-shell * {\n  box-sizing: border-box;\n}\n\n.meeting-shell button {\n  cursor: pointer;\n}\n\n.meeting-shell button:disabled {\n  cursor: default;\n  opacity: .45;\n}\n\n.meeting-shell button:focus-visible, .meeting-shell input:focus-visible, .meeting-shell textarea:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: 2px;\n}\n\n.meeting-nav {\n  width: var(--meeting-panel-width, 224px);\n  background: var(--dsw-specific-sidebar-fill, #f5f6f8);\n  border-right: 1px solid var(--meeting-border);\n  flex-direction: column;\n  flex: none;\n  gap: 12px;\n  padding: 20px 12px 12px;\n  display: flex;\n}\n\n.meeting-brand {\n  align-items: center;\n  gap: 8px;\n  min-height: 28px;\n  padding: 0 8px;\n  font-size: 15px;\n  font-weight: 600;\n  display: flex;\n}\n\n.meeting-brand svg {\n  flex: none;\n  width: 18px;\n  height: 18px;\n}\n\n.meeting-nav h2, .meeting-controls h2 {\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin: 6px 0;\n  font-size: 12px;\n  font-weight: 600;\n}\n\n.meeting-nav h2 {\n  padding: 6px 8px 0;\n}\n\n.meeting-primary {\n  background: var(--dsw-alias-button-primary-fill, #17191d);\n  min-height: 36px;\n  color: var(--dsw-alias-label-primary-foreground, #fff);\n  font: inherit;\n  border: 0;\n  border-radius: 8px;\n}\n\n.meeting-nav input {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-width: 0;\n  height: 34px;\n  color: inherit;\n  font: inherit;\n  border-radius: 8px;\n  padding: 7px 10px;\n  font-size: 13px;\n}\n\n.meeting-list {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n}\n\n.meeting-list button {\n  text-align: left;\n  width: 100%;\n  min-height: 36px;\n  color: inherit;\n  font: inherit;\n  overflow-wrap: anywhere;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  margin: 3px 0;\n  padding: 8px 10px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-list button:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-list button[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n  font-weight: 500;\n}\n\n.meeting-row {\n  border-radius: 8px;\n  flex-wrap: wrap;\n  align-items: center;\n  margin: 3px 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-row:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-row[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n}\n\n.meeting-list .meeting-row-open {\n  flex: 1;\n  width: auto;\n  min-width: 0;\n  margin: 0;\n  background: none !important;\n}\n\n.meeting-list .meeting-row-remove {\n  text-align: center;\n  width: 28px;\n  min-height: 28px;\n  color: var(--dsw-alias-label-secondary, #646972);\n  opacity: 0;\n  flex: none;\n  margin: 0 4px 0 0;\n  padding: 0;\n  font-size: 16px;\n  line-height: 1;\n  display: block;\n}\n\n.meeting-row:hover .meeting-row-remove, .meeting-row-remove:focus-visible, .meeting-row[data-selected="true"] .meeting-row-remove {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .meeting-list .meeting-row-remove {\n    opacity: 1;\n    width: 36px;\n    min-height: 36px;\n  }\n}\n\n.meeting-row-confirm {\n  flex-basis: 100%;\n  padding: 4px 10px 10px;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-row-confirm p {\n  overflow-wrap: anywhere;\n  margin: 0 0 8px;\n}\n\n.meeting-row-confirm p[role="alert"] {\n  color: var(--dsw-alias-label-danger, #c0392b);\n}\n\n.meeting-row-confirm > div {\n  justify-content: flex-end;\n  gap: 6px;\n  display: flex;\n}\n\n.meeting-list .meeting-row-confirm button {\n  text-align: center;\n  border: 1px solid var(--meeting-border);\n  width: auto;\n  min-height: 30px;\n  margin: 0;\n  padding: 4px 10px;\n  font-size: 12px;\n  display: inline-block;\n}\n\n.meeting-list .meeting-row-confirm .meeting-row-confirm-delete {\n  background: var(--dsw-alias-label-danger, #c0392b);\n  color: #fff;\n  border-color: #0000;\n}\n\n.meeting-return {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px;\n  font-size: 12px;\n}\n\n.meeting-return:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-main {\n  flex-direction: column;\n  flex: 1;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-main > header {\n  align-items: center;\n  min-height: 60px;\n  padding: 16px 24px;\n  font-size: 15px;\n  display: flex;\n}\n\n.meeting-main > header strong {\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-weight: 600;\n  overflow: hidden;\n}\n\n.meeting-main > nav {\n  border-bottom: 1px solid var(--meeting-border);\n  gap: 20px;\n  padding: 0 24px;\n  display: flex;\n}\n\n.meeting-main > nav button {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-bottom: 2px solid #0000;\n  padding: 10px 2px;\n  font-size: 13px;\n}\n\n.meeting-main > nav button[aria-selected="true"] {\n  border-bottom-color: var(--dsw-alias-link, #4176e6);\n  color: var(--dsw-alias-link, #4176e6);\n  font-weight: 500;\n}\n\n.meeting-content {\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-owned-view {\n  flex-direction: column;\n  flex: 1 0 auto;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-chat-empty {\n  color: var(--dsw-alias-label-tertiary, #9297a1);\n  text-align: center;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  font-size: 13px;\n  display: flex;\n}\n\n.meeting-controls {\n  width: var(--meeting-panel-width, 308px);\n  border-left: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  flex: none;\n  min-height: 0;\n  padding: 20px 16px 16px;\n  overflow: auto;\n}\n\n.meeting-controls > h2 {\n  color: var(--dsw-alias-label-primary, #222);\n  margin: 4px 0 14px;\n  font-size: 13px;\n}\n\n.meeting-controls [data-meeting-tab] {\n  gap: 10px;\n  height: auto;\n  padding: 0;\n  overflow: visible;\n}\n\n.meeting-controls [data-meeting-tab] > p {\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-controls [data-meeting-tab] fieldset {\n  gap: 7px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] fieldset select {\n  min-height: 30px;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] details {\n  gap: 6px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] details p {\n  margin: 4px 0;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] summary {\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] > div:has( > button) {\n  width: 100%;\n}\n\n.meeting-controls [data-meeting-tab] > div > button {\n  width: 100%;\n}\n\n.meeting-note {\n  border-top: 1px solid var(--meeting-border);\n  margin-top: 14px;\n  padding-top: 10px;\n}\n\n.meeting-note h2 {\n  margin: 0 0 8px;\n}\n\n.meeting-note textarea {\n  resize: vertical;\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-height: 112px;\n  color: inherit;\n  border: 1px solid var(--meeting-border);\n  font: inherit;\n  border-radius: 8px;\n  padding: 9px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-note > div {\n  gap: 8px;\n  margin-top: 8px;\n  display: flex;\n}\n\n.meeting-note button {\n  border: 1px solid var(--meeting-border);\n  color: inherit;\n  font: inherit;\n  background: none;\n  border-radius: 6px;\n  padding: 5px 8px;\n  font-size: 12px;\n}\n\n.meeting-empty {\n  color: var(--dsw-alias-label-secondary, #646972);\n  flex: 1;\n  padding: 60px 30px;\n}\n\n@media (width <= 1050px) {\n  .meeting-nav {\n    width: var(--meeting-panel-width, 196px);\n  }\n\n  .meeting-controls {\n    width: var(--meeting-panel-width, 284px);\n    padding: 16px 12px;\n  }\n\n  .meeting-main > header {\n    padding-left: 18px;\n  }\n\n  .meeting-main > nav {\n    gap: 16px;\n    padding: 0 18px;\n  }\n}\n\n.meeting-list-toggle, .meeting-controls-toggle {\n  display: none;\n}\n\n.meeting-nav-close, .meeting-controls-close {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 6px;\n  padding: 2px 6px;\n  font-size: 12px;\n  font-weight: 400;\n}\n\n.meeting-nav-close:hover, .meeting-controls-close:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-nav-close {\n  margin-left: auto;\n}\n\n.meeting-controls {\n  position: relative;\n}\n\n.meeting-controls-close {\n  position: absolute;\n  top: 20px;\n  right: 12px;\n}\n\n.meeting-resizer {\n  z-index: 5;\n  cursor: col-resize;\n  touch-action: none;\n  flex: none;\n  width: 7px;\n  margin: 0 -4px 0 -3px;\n  position: relative;\n}\n\n.meeting-resizer:after {\n  content: "";\n  background: none;\n  width: 1px;\n  transition: background .12s;\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 3px;\n}\n\n.meeting-resizer:hover:after, .meeting-resizer:focus-visible:after, .meeting-resizer[data-dragging="true"]:after {\n  background: var(--dsw-alias-link, #4176e6);\n  width: 3px;\n  left: 2px;\n}\n\n.meeting-resizer:focus-visible {\n  outline: none;\n}\n\n@media (width >= 901px) {\n  .meeting-shell[data-nav-collapsed="true"] .meeting-nav, .meeting-shell[data-nav-collapsed="true"] .meeting-nav + .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-list-toggle {\n    z-index: 41;\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 4px 10px;\n    display: block;\n    position: absolute;\n    top: 14px;\n    left: 12px;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-main > header {\n    padding-left: 62px;\n  }\n\n  .meeting-controls[data-collapsed="true"], .meeting-resizer:has( + .meeting-controls[data-collapsed="true"]) {\n    display: none;\n  }\n\n  .meeting-main:has( ~ .meeting-controls[data-collapsed="true"]) .meeting-controls-toggle {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    margin-left: auto;\n    padding: 4px 10px;\n    font-size: 13px;\n    display: block;\n  }\n}\n\n@media (width <= 900px) {\n  .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-controls {\n    position: absolute;\n  }\n\n  .meeting-controls-close {\n    position: static;\n  }\n\n  .meeting-list-toggle, .meeting-nav-close, .meeting-controls-toggle, .meeting-controls-close {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 36px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 6px 10px;\n    display: block;\n  }\n\n  .meeting-list-toggle {\n    z-index: 41;\n    position: absolute;\n    top: 12px;\n    left: 10px;\n  }\n\n  .meeting-nav {\n    z-index: 42;\n    width: 244px;\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    left: 0;\n    box-shadow: 6px 0 24px #0002;\n  }\n\n  .meeting-shell[data-nav-open="true"] .meeting-nav {\n    display: flex;\n  }\n\n  .meeting-brand {\n    padding: 0;\n  }\n\n  .meeting-nav-close {\n    margin-left: auto;\n  }\n\n  .meeting-main > header {\n    gap: 8px;\n    padding: 10px 12px 10px 58px;\n  }\n\n  .meeting-main > header strong {\n    flex: 1;\n  }\n\n  .meeting-main > nav {\n    gap: 22px;\n    padding: 0 14px;\n  }\n\n  .meeting-controls {\n    z-index: 43;\n    width: min(340px, 90vw);\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    box-shadow: -6px 0 24px #0002;\n  }\n\n  .meeting-controls[data-open="true"] {\n    display: block;\n  }\n\n  .meeting-controls-close {\n    margin-left: auto;\n  }\n}\n';
+// mode/src/shell.module.css
+var css4 = '.meeting-shell {\n  z-index: 30;\n  pointer-events: auto;\n  background: var(--dsw-alias-bg-base, #fff);\n  color: var(--dsw-alias-label-primary, #222);\n  --meeting-border: var(--dsw-alias-border-l2, #e4e6eb);\n  font: 14px / 1.45 -apple-system, BlinkMacSystemFont, sans-serif;\n  display: flex;\n  position: absolute;\n  inset: 0;\n  overflow: hidden;\n}\n\n[data-sidebar-drawer] > [data-shell-overlay]:has(.meeting-shell) {\n  z-index: 72;\n}\n\n.meeting-shell * {\n  box-sizing: border-box;\n}\n\n.meeting-shell button {\n  cursor: pointer;\n}\n\n.meeting-shell button:disabled {\n  cursor: default;\n  opacity: .45;\n}\n\n.meeting-shell button:focus-visible, .meeting-shell input:focus-visible, .meeting-shell textarea:focus-visible, .meeting-shell select:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: 2px;\n}\n\n.meeting-nav {\n  width: var(--meeting-panel-width, 224px);\n  background: var(--dsw-specific-sidebar-fill, #f5f6f8);\n  border-right: 1px solid var(--meeting-border);\n  flex-direction: column;\n  flex: none;\n  gap: 12px;\n  padding: 20px 12px 12px;\n  display: flex;\n}\n\n.meeting-brand {\n  align-items: center;\n  gap: 8px;\n  min-height: 28px;\n  padding: 0 8px;\n  font-size: 15px;\n  font-weight: 600;\n  display: flex;\n}\n\n.meeting-brand svg {\n  flex: none;\n  width: 18px;\n  height: 18px;\n}\n\n.meeting-nav h2, .meeting-controls h2 {\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin: 6px 0;\n  font-size: 12px;\n  font-weight: 600;\n}\n\n.meeting-nav h2 {\n  padding: 6px 8px 0;\n}\n\n.meeting-primary {\n  background: var(--dsw-alias-button-primary-fill, #17191d);\n  min-height: 36px;\n  color: var(--dsw-alias-label-primary-foreground, #fff);\n  font: inherit;\n  border: 0;\n  border-radius: 8px;\n}\n\n.meeting-nav input {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  width: 100%;\n  min-width: 0;\n  height: 34px;\n  color: inherit;\n  font: inherit;\n  border-radius: 8px;\n  padding: 7px 10px;\n  font-size: 13px;\n}\n\n.meeting-list {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n}\n\n.meeting-list button {\n  text-align: left;\n  width: 100%;\n  min-height: 36px;\n  color: inherit;\n  font: inherit;\n  overflow-wrap: anywhere;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  margin: 3px 0;\n  padding: 8px 10px;\n  font-size: 13px;\n  display: block;\n}\n\n.meeting-list button:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-list button[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n  font-weight: 500;\n}\n\n.meeting-row {\n  border-radius: 8px;\n  flex-wrap: wrap;\n  align-items: center;\n  margin: 3px 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-row:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-row[data-selected="true"] {\n  background: var(--dsw-specific-sidebar-nav-item-active, #e8ebf1);\n}\n\n.meeting-list .meeting-row-open {\n  flex: 1;\n  width: auto;\n  min-width: 0;\n  margin: 0;\n  background: none !important;\n}\n\n.meeting-list .meeting-row-remove {\n  text-align: center;\n  width: 28px;\n  min-height: 28px;\n  color: var(--dsw-alias-label-secondary, #646972);\n  opacity: 0;\n  flex: none;\n  margin: 0 4px 0 0;\n  padding: 0;\n  font-size: 16px;\n  line-height: 1;\n  display: block;\n}\n\n.meeting-row:hover .meeting-row-remove, .meeting-row-remove:focus-visible, .meeting-row[data-selected="true"] .meeting-row-remove {\n  opacity: 1;\n}\n\n@media (hover: none) {\n  .meeting-list .meeting-row-remove {\n    opacity: 1;\n    width: 36px;\n    min-height: 36px;\n  }\n}\n\n.meeting-row-confirm {\n  flex-basis: 100%;\n  padding: 4px 10px 10px;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-row-confirm p {\n  overflow-wrap: anywhere;\n  margin: 0 0 8px;\n}\n\n.meeting-row-confirm p[role="alert"] {\n  color: var(--dsw-alias-label-danger, #c0392b);\n}\n\n.meeting-row-confirm > div {\n  justify-content: flex-end;\n  gap: 6px;\n  display: flex;\n}\n\n.meeting-list .meeting-row-confirm button {\n  text-align: center;\n  border: 1px solid var(--meeting-border);\n  width: auto;\n  min-height: 30px;\n  margin: 0;\n  padding: 4px 10px;\n  font-size: 12px;\n  display: inline-block;\n}\n\n.meeting-list .meeting-row-confirm .meeting-row-confirm-delete {\n  background: var(--dsw-alias-label-danger, #c0392b);\n  color: #fff;\n  border-color: #0000;\n}\n\n.meeting-return {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 8px;\n  padding: 8px;\n  font-size: 12px;\n}\n\n.meeting-return:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-main {\n  flex-direction: column;\n  flex: 1;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-toolbar {\n  border-bottom: 1px solid var(--meeting-border);\n  flex: none;\n  align-items: center;\n  gap: 8px;\n  padding: 0 20px;\n  display: flex;\n}\n\n.meeting-toolbar nav {\n  scrollbar-width: none;\n  flex: 1;\n  gap: clamp(8px, 2vw, 20px);\n  min-width: 0;\n  display: flex;\n  overflow-x: auto;\n}\n\n.meeting-toolbar nav button {\n  min-height: 46px;\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  white-space: nowrap;\n  background: none;\n  border: 0;\n  border-bottom: 2px solid #0000;\n  flex: none;\n  padding: 10px 2px;\n  font-size: 13px;\n}\n\n.meeting-toolbar nav button:focus-visible {\n  outline-offset: -2px;\n}\n\n.meeting-toolbar nav button[aria-selected="true"] {\n  border-bottom-color: var(--dsw-alias-link, #4176e6);\n  color: var(--dsw-alias-link, #4176e6);\n  font-weight: 500;\n}\n\n.meeting-split-toggle {\n  border: 1px solid var(--meeting-border);\n  width: 34px;\n  height: 34px;\n  color: var(--dsw-alias-label-secondary, #646972);\n  background: none;\n  border-radius: 8px;\n  flex: none;\n  place-items: center;\n  padding: 0;\n  display: grid;\n}\n\n.meeting-split-toggle svg {\n  transform: rotate(90deg);\n}\n\n.meeting-split-toggle:hover, .meeting-split-toggle[aria-pressed="true"] {\n  background: var(--dsw-alias-bg-module-platform, #f5f6f8);\n}\n\n.meeting-split-toggle[aria-pressed="true"] {\n  color: var(--dsw-alias-link, #4176e6);\n}\n\n.meeting-panes {\n  flex: 1;\n  grid-template-rows: minmax(0, 1fr);\n  min-height: 0;\n  display: grid;\n}\n\n.meeting-panes[data-split="true"] {\n  grid-template-rows: minmax(0,var(--meeting-split-top, 1fr)) auto minmax(0,var(--meeting-split-bottom, 1fr));\n}\n\n.meeting-content {\n  flex-direction: column;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n  position: relative;\n}\n\n.meeting-content[data-view="assist"], .meeting-content[data-view="meeting"], .meeting-content[data-view="vocabulary"] {\n  overscroll-behavior: contain;\n  display: block;\n  overflow: auto;\n}\n\n.meeting-content[data-pane="bottom"] [data-conversation-scroll] {\n  overscroll-behavior: contain;\n}\n\n.meeting-split-picker {\n  border-block: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-module-platform, #f5f6f8);\n  color: var(--dsw-alias-label-secondary, #646972);\n  gap: 8px;\n  padding-inline: 20px;\n  font-size: 12px;\n  display: flex;\n}\n\n.meeting-split-picker label {\n  flex: none;\n  align-items: center;\n  gap: 8px;\n  padding-block: 4px;\n  display: flex;\n}\n\n.meeting-split-handle {\n  cursor: row-resize;\n  touch-action: none;\n  border-radius: 4px;\n  flex: 1;\n  place-items: center;\n  min-width: 0;\n  display: grid;\n}\n\n.meeting-split-handle:after {\n  content: "";\n  opacity: .45;\n  background: currentColor;\n  border-radius: 2px;\n  width: 28px;\n  height: 4px;\n}\n\n.meeting-split-handle:hover:after, .meeting-split-handle[data-dragging="true"]:after {\n  background: var(--dsw-alias-link, #4176e6);\n  opacity: 1;\n}\n\n.meeting-split-handle:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: -2px;\n}\n\n.meeting-split-picker select {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  min-height: 28px;\n  color: var(--dsw-alias-label-primary, #222);\n  font: inherit;\n  border-radius: 6px;\n  padding: 2px 8px;\n}\n\n.meeting-owned-view {\n  flex-direction: column;\n  flex: 1 0 auto;\n  min-height: 0;\n  display: flex;\n}\n\n.meeting-summary {\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  padding: 20px clamp(16px, 4vw, 44px);\n  display: flex;\n  overflow: auto;\n}\n\n.meeting-summary-picker, .meeting-summary-document {\n  width: 100%;\n  max-width: 74ch;\n  margin-inline: auto;\n}\n\n.meeting-summary-picker select {\n  border: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  max-width: 100%;\n  min-height: 32px;\n  color: inherit;\n  font: inherit;\n  border-radius: 8px;\n  padding: 4px 8px;\n  font-size: 13px;\n}\n\n.meeting-summary-picker select:focus-visible {\n  outline: 2px solid var(--dsw-alias-link, #4176e6);\n  outline-offset: 2px;\n}\n\n.meeting-summary-document {\n  overflow-wrap: anywhere;\n  padding: 18px 0 32px;\n}\n\n.meeting-summary-document > time {\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin-bottom: 16px;\n  font-size: 12px;\n  display: block;\n}\n\n.meeting-summary-document h2 {\n  margin-block: 1.65em .5em;\n  font-size: 1.2em;\n}\n\n.meeting-summary-document h2:first-child {\n  margin-top: 0;\n}\n\n.meeting-summary-placeholder {\n  text-align: center;\n  flex-direction: column;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  gap: 12px;\n  padding: 24px 0;\n  display: flex;\n}\n\n.meeting-summary-placeholder p {\n  overflow-wrap: anywhere;\n  max-width: 46ch;\n  color: var(--dsw-alias-label-secondary, #646972);\n  margin: 0;\n}\n\n.meeting-summary-placeholder p[role="alert"] {\n  color: var(--dsw-alias-label-danger, #c0392b);\n}\n\n.meeting-summary-placeholder button {\n  min-height: 40px;\n  padding: 8px 20px;\n  font-weight: 500;\n}\n\n.meeting-chat-empty {\n  color: var(--dsw-alias-label-tertiary, #9297a1);\n  text-align: center;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  padding: 24px;\n  font-size: 13px;\n  display: flex;\n}\n\n.meeting-controls {\n  width: var(--meeting-panel-width, 308px);\n  border-left: 1px solid var(--meeting-border);\n  background: var(--dsw-alias-bg-base, #fff);\n  flex: none;\n  min-height: 0;\n  padding: 20px 16px 16px;\n  overflow: auto;\n}\n\n.meeting-controls > h2 {\n  color: var(--dsw-alias-label-primary, #222);\n  margin: 4px 0 14px;\n  font-size: 13px;\n}\n\n.meeting-usage {\n  border: 1px solid var(--meeting-border);\n  border-radius: 9px;\n  min-width: 0;\n  margin-top: 12px;\n  padding: 11px 12px;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-usage[data-detail="true"] {\n  border: 0;\n  border-bottom: 1px solid var(--meeting-border);\n  border-radius: 0;\n  flex: none;\n  max-height: 45%;\n  margin: 0;\n  padding: 10px 16px;\n  overflow: auto;\n}\n\n.meeting-usage-title, .meeting-usage-breakdown dl > div {\n  justify-content: space-between;\n  align-items: baseline;\n  gap: 8px;\n  display: flex;\n}\n\n.meeting-usage-title {\n  flex-wrap: wrap;\n}\n\n.meeting-usage-title span, .meeting-usage small, .meeting-usage dt, .meeting-usage p {\n  color: var(--dsw-alias-label-secondary, #646972);\n}\n\n.meeting-usage p {\n  margin: 6px 0 0;\n}\n\n.meeting-usage-totals {\n  grid-template-columns: repeat(2, minmax(0, 1fr));\n  gap: 12px;\n  margin: 8px 0 0;\n  display: grid;\n}\n\n.meeting-usage[data-detail="true"] .meeting-usage-totals {\n  grid-template-columns: repeat(2, minmax(0, 180px));\n  gap: 24px;\n}\n\n.meeting-usage dd {\n  margin: 0;\n}\n\n.meeting-usage-cost {\n  overflow-wrap: anywhere;\n  font-variant-numeric: tabular-nums;\n}\n\n.meeting-usage-cost strong {\n  font-size: 14px;\n}\n\n.meeting-usage small {\n  font-size: 11px;\n  display: block;\n}\n\n.meeting-usage-breakdown {\n  margin-top: 8px;\n}\n\n.meeting-usage-breakdown summary {\n  cursor: pointer;\n}\n\n.meeting-usage-breakdown dl {\n  margin: 4px 0 0;\n}\n\n.meeting-usage-breakdown dl > div {\n  border-top: 1px solid var(--meeting-border);\n  padding: 4px 0;\n}\n\n.meeting-usage-breakdown dd {\n  text-align: right;\n}\n\n.meeting-controls [data-meeting-tab] {\n  gap: 10px;\n  height: auto;\n  padding: 0;\n  overflow: visible;\n}\n\n.meeting-speech-empty {\n  flex-direction: column;\n  display: flex;\n}\n\n.meeting-controls [data-meeting-tab] > p {\n  margin: 0;\n  font-size: 12px;\n  line-height: 1.5;\n}\n\n.meeting-controls [data-meeting-tab] fieldset {\n  gap: 7px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] fieldset select {\n  min-height: 30px;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] details {\n  gap: 6px;\n  padding: 8px 10px;\n}\n\n.meeting-controls [data-meeting-tab] details p {\n  margin: 4px 0;\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] summary {\n  font-size: 12px;\n}\n\n.meeting-controls [data-meeting-tab] > div:has( > button) {\n  width: 100%;\n}\n\n.meeting-controls [data-meeting-tab] > div > button {\n  width: 100%;\n}\n\n.meeting-empty {\n  color: var(--dsw-alias-label-secondary, #646972);\n  flex: 1;\n  padding: 60px 30px;\n}\n\n@media (width <= 1050px) {\n  .meeting-nav {\n    width: var(--meeting-panel-width, 196px);\n  }\n\n  .meeting-controls {\n    width: var(--meeting-panel-width, 284px);\n    padding: 16px 12px;\n  }\n}\n\n.meeting-list-toggle, .meeting-controls-toggle {\n  display: none;\n}\n\n.meeting-nav-close, .meeting-controls-close {\n  color: var(--dsw-alias-label-secondary, #646972);\n  font: inherit;\n  background: none;\n  border: 0;\n  border-radius: 6px;\n  padding: 2px 6px;\n  font-size: 12px;\n  font-weight: 400;\n}\n\n.meeting-nav-close:hover, .meeting-controls-close:hover {\n  background: var(--dsw-specific-sidebar-nav-item-hover, #eee);\n}\n\n.meeting-nav-close {\n  margin-left: auto;\n}\n\n.meeting-controls {\n  position: relative;\n}\n\n.meeting-controls-close {\n  position: absolute;\n  top: 20px;\n  right: 12px;\n}\n\n.meeting-resizer {\n  z-index: 5;\n  cursor: col-resize;\n  touch-action: none;\n  flex: none;\n  width: 7px;\n  margin: 0 -4px 0 -3px;\n  position: relative;\n}\n\n.meeting-resizer:after {\n  content: "";\n  background: none;\n  width: 1px;\n  transition: background .12s;\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 3px;\n}\n\n.meeting-resizer:hover:after, .meeting-resizer:focus-visible:after, .meeting-resizer[data-dragging="true"]:after {\n  background: var(--dsw-alias-link, #4176e6);\n  width: 3px;\n  left: 2px;\n}\n\n.meeting-resizer:focus-visible {\n  outline: none;\n}\n\n@media (width >= 901px) {\n  .meeting-shell[data-nav-collapsed="true"] .meeting-nav, .meeting-shell[data-nav-collapsed="true"] .meeting-nav + .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-list-toggle {\n    z-index: 41;\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 4px 10px;\n    display: block;\n    position: absolute;\n    top: 7px;\n    left: 12px;\n  }\n\n  .meeting-shell[data-nav-collapsed="true"] .meeting-toolbar {\n    padding-left: 62px;\n  }\n\n  .meeting-controls[data-collapsed="true"], .meeting-resizer:has( + .meeting-controls[data-collapsed="true"]) {\n    display: none;\n  }\n\n  .meeting-main:has( ~ .meeting-controls[data-collapsed="true"]) .meeting-controls-toggle {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 32px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    flex: none;\n    padding: 4px 10px;\n    font-size: 13px;\n    display: block;\n  }\n}\n\n@media (width <= 900px) {\n  .meeting-resizer {\n    display: none;\n  }\n\n  .meeting-controls {\n    position: absolute;\n  }\n\n  .meeting-controls-close {\n    position: static;\n  }\n\n  .meeting-list-toggle, .meeting-nav-close, .meeting-controls-toggle, .meeting-controls-close {\n    border: 1px solid var(--meeting-border);\n    background: var(--dsw-alias-bg-base, #fff);\n    min-height: 36px;\n    color: inherit;\n    font: inherit;\n    border-radius: 8px;\n    padding: 6px 10px;\n    display: block;\n  }\n\n  .meeting-list-toggle {\n    z-index: 41;\n    position: absolute;\n    top: 5px;\n    left: 10px;\n  }\n\n  .meeting-nav {\n    z-index: 42;\n    width: 244px;\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    left: 0;\n    box-shadow: 6px 0 24px #0002;\n  }\n\n  .meeting-shell[data-nav-open="true"] .meeting-nav {\n    display: flex;\n  }\n\n  .meeting-brand {\n    padding: 0;\n  }\n\n  .meeting-nav-close {\n    margin-left: auto;\n  }\n\n  .meeting-toolbar {\n    gap: 6px;\n    padding: 0 10px 0 58px;\n  }\n\n  .meeting-controls-toggle {\n    flex: none;\n    font-size: 12px;\n  }\n\n  .meeting-split-picker {\n    padding-inline: 12px;\n  }\n\n  .meeting-controls {\n    z-index: 43;\n    width: min(340px, 90vw);\n    display: none;\n    position: absolute;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    box-shadow: -6px 0 24px #0002;\n  }\n\n  .meeting-controls[data-open="true"] {\n    display: block;\n  }\n\n  .meeting-controls-close {\n    margin-left: auto;\n  }\n}\n';
 if (typeof document !== "undefined") {
   const tag = document.createElement("style");
   tag.dataset.plugin = "dsh-meeting-mode";
-  tag.textContent = css3;
+  tag.textContent = css4;
   document.head.appendChild(tag);
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
   $brand: () => $brand,
@@ -2778,7 +3643,7 @@ __export(external_exports, {
   xor: () => xor
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
 var core_exports2 = {};
 __export(core_exports2, {
   $ZodAny: () => $ZodAny,
@@ -3057,7 +3922,7 @@ __export(core_exports2, {
   version: () => version
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
 var _a;
 var NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
@@ -3134,7 +3999,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -3830,7 +4695,7 @@ var Class = class {
   }
 };
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -3969,7 +4834,7 @@ function prettifyError(error51) {
   return lines.join("\n");
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -4057,7 +4922,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 };
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync($ZodRealError);
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   base64: () => base64,
@@ -4216,7 +5081,7 @@ var sha512_hex = /^[0-9a-fA-F]{128}$/;
 var sha512_base64 = /* @__PURE__ */ fixedBase64(86, "==");
 var sha512_base64url = /* @__PURE__ */ fixedBase64url(86);
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -4764,7 +5629,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = []) {
     this.content = [];
@@ -4800,14 +5665,14 @@ var Doc = class {
   }
 };
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 4,
   patch: 3
 };
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -6900,7 +7765,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
 var locales_exports = {};
 __export(locales_exports, {
   ar: () => ar_default,
@@ -6957,7 +7822,7 @@ __export(locales_exports, {
   zhTW: () => zh_TW_default
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
 var error = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0641", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
@@ -7064,7 +7929,7 @@ function ar_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
 var error2 = () => {
   const Sizable = {
     string: { unit: "simvol", verb: "olmal\u0131d\u0131r" },
@@ -7170,7 +8035,7 @@ function az_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -7327,7 +8192,7 @@ function be_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
 var error4 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0430", verb: "\u0434\u0430 \u0441\u044A\u0434\u044A\u0440\u0436\u0430" },
@@ -7448,7 +8313,7 @@ function bg_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
 var error5 = () => {
   const Sizable = {
     string: { unit: "car\xE0cters", verb: "contenir" },
@@ -7557,7 +8422,7 @@ function ca_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
 var error6 = () => {
   const Sizable = {
     string: { unit: "znak\u016F", verb: "m\xEDt" },
@@ -7669,7 +8534,7 @@ function cs_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
 var error7 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "havde" },
@@ -7785,7 +8650,7 @@ function da_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
 var error8 = () => {
   const Sizable = {
     string: { unit: "Zeichen", verb: "zu haben" },
@@ -7894,7 +8759,7 @@ function de_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
 var error9 = () => {
   const Sizable = {
     string: { unit: "\u03C7\u03B1\u03C1\u03B1\u03BA\u03C4\u03AE\u03C1\u03B5\u03C2", verb: "\u03BD\u03B1 \u03AD\u03C7\u03B5\u03B9" },
@@ -8004,7 +8869,7 @@ function el_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
 var error10 = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -8117,7 +8982,7 @@ function en_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
 var error11 = () => {
   const Sizable = {
     string: { unit: "karaktrojn", verb: "havi" },
@@ -8227,7 +9092,7 @@ function eo_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
 var error12 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "tener" },
@@ -8360,7 +9225,7 @@ function es_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
 var error13 = () => {
   const Sizable = {
     string: { unit: "\u06A9\u0627\u0631\u0627\u06A9\u062A\u0631", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
@@ -8475,7 +9340,7 @@ function fa_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
 var error14 = () => {
   const Sizable = {
     string: { unit: "merkki\xE4", subject: "merkkijonon" },
@@ -8588,7 +9453,7 @@ function fi_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
 var error15 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -8714,7 +9579,7 @@ function fr_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
 var error16 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -8822,7 +9687,7 @@ function fr_CA_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
 var error17 = () => {
   const TypeNames = {
     string: { label: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA", gender: "f" },
@@ -9017,7 +9882,7 @@ function he_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
 var error18 = () => {
   const Sizable = {
     string: { unit: "znakova", verb: "imati" },
@@ -9140,7 +10005,7 @@ function hr_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
 var error19 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "legyen" },
@@ -9249,7 +10114,7 @@ function hu_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
   return Math.abs(count) === 1 ? one : many;
 }
@@ -9397,7 +10262,7 @@ function hy_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
 var error21 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "memiliki" },
@@ -9504,7 +10369,7 @@ function id_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
 var error22 = () => {
   const Sizable = {
     string: { unit: "stafi", verb: "a\xF0 hafa" },
@@ -9614,7 +10479,7 @@ function is_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
 var error23 = () => {
   const Sizable = {
     string: { unit: "caratteri", verb: "avere" },
@@ -9723,7 +10588,7 @@ function it_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
 var error24 = () => {
   const Sizable = {
     string: { unit: "\u6587\u5B57", verb: "\u3067\u3042\u308B" },
@@ -9831,7 +10696,7 @@ function ja_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
 var error25 = () => {
   const Sizable = {
     string: { unit: "\u10E1\u10D8\u10DB\u10D1\u10DD\u10DA\u10DD", verb: "\u10E3\u10DC\u10D3\u10D0 \u10E8\u10D4\u10D8\u10EA\u10D0\u10D5\u10D3\u10D4\u10E1" },
@@ -9944,7 +10809,7 @@ function ka_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
 var error26 = () => {
   const Sizable = {
     string: { unit: "\u178F\u17BD\u17A2\u1780\u17D2\u179F\u179A", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
@@ -10055,12 +10920,12 @@ function km_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
 function kh_default() {
   return km_default();
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
 var error27 = () => {
   const Sizable = {
     string: { unit: "\uBB38\uC790", verb: "to have" },
@@ -10172,7 +11037,7 @@ function ko_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
 var capitalizeFirstCharacter = (text) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -10376,7 +11241,7 @@ function lt_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
 var error29 = () => {
   const Sizable = {
     string: { unit: "\u0437\u043D\u0430\u0446\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
@@ -10486,7 +11351,7 @@ function mk_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
 var error30 = () => {
   const Sizable = {
     string: { unit: "aksara", verb: "mempunyai" },
@@ -10594,7 +11459,7 @@ function ms_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
 var error31 = () => {
   const Sizable = {
     string: { unit: "tekens", verb: "heeft" },
@@ -10705,7 +11570,7 @@ function nl_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
 var error32 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "\xE5 ha" },
@@ -10814,7 +11679,7 @@ function no_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
 var error33 = () => {
   const Sizable = {
     string: { unit: "harf", verb: "olmal\u0131d\u0131r" },
@@ -10924,7 +11789,7 @@ function ota_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
 var error34 = () => {
   const Sizable = {
     string: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
@@ -11039,7 +11904,7 @@ function ps_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
 var error35 = () => {
   const Sizable = {
     string: { unit: "znak\xF3w", verb: "mie\u0107" },
@@ -11149,7 +12014,7 @@ function pl_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
 var error36 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "ter" },
@@ -11258,7 +12123,7 @@ function pt_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
 var error37 = () => {
   const Sizable = {
     string: { unit: "caractere", verb: "s\u0103 aib\u0103" },
@@ -11378,7 +12243,7 @@ function ro_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -11535,7 +12400,7 @@ function ru_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
 var error39 = () => {
   const Sizable = {
     string: { unit: "znakov", verb: "imeti" },
@@ -11645,7 +12510,7 @@ function sl_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
 var error40 = () => {
   const Sizable = {
     string: { unit: "tecken", verb: "att ha" },
@@ -11756,7 +12621,7 @@ function sv_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
 var error41 = () => {
   const Sizable = {
     string: { unit: "\u0B8E\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
@@ -11867,7 +12732,7 @@ function ta_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
 var error42 = () => {
   const Sizable = {
     string: { unit: "\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
@@ -11978,7 +12843,7 @@ function th_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
 var error43 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "olmal\u0131" },
@@ -12084,7 +12949,7 @@ function tr_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
 var error44 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
@@ -12193,12 +13058,12 @@ function uk_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
 function ua_default() {
   return uk_default();
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
 var error45 = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0648\u0641", verb: "\u06C1\u0648\u0646\u0627" },
@@ -12309,7 +13174,7 @@ function ur_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
 var error46 = () => {
   const Sizable = {
     string: { unit: "belgi", verb: "bo\u2018lishi kerak" },
@@ -12420,7 +13285,7 @@ function uz_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
 var error47 = () => {
   const Sizable = {
     string: { unit: "k\xFD t\u1EF1", verb: "c\xF3" },
@@ -12529,7 +13394,7 @@ function vi_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
 var error48 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u7B26", verb: "\u5305\u542B" },
@@ -12639,7 +13504,7 @@ function zh_CN_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
 var error49 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u5143", verb: "\u64C1\u6709" },
@@ -12747,7 +13612,7 @@ function zh_TW_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
 var error50 = () => {
   const Sizable = {
     string: { unit: "\xE0mi", verb: "n\xED" },
@@ -12855,7 +13720,7 @@ function yo_default() {
   };
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = /* @__PURE__ */ Symbol("ZodOutput");
 var $input = /* @__PURE__ */ Symbol("ZodInput");
@@ -12905,7 +13770,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
 // @__NO_SIDE_EFFECTS__
 function _string(Class2, params) {
   return new Class2({
@@ -13944,7 +14809,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
   let target = params?.target ?? "draft-2020-12";
   if (target === "draft-4")
@@ -14303,7 +15168,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
 var formatMap = {
   guid: "uuid",
   url: "uri",
@@ -14847,7 +15712,7 @@ function toJSONSchema(input, params) {
   return finalize(ctx, input);
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
 var JSONSchemaGenerator = class {
   /** @deprecated Access via ctx instead */
   get metadataRegistry() {
@@ -14922,10 +15787,10 @@ var JSONSchemaGenerator = class {
   }
 };
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = {};
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -15096,7 +15961,7 @@ __export(schemas_exports2, {
   xor: () => xor
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -15130,7 +15995,7 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -15171,7 +16036,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -15211,7 +16076,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -15225,7 +16090,7 @@ var safeDecode2 = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync2 = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync2 = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
 var _installedGroups = /* @__PURE__ */ new WeakMap();
 function _installLazyMethods(inst, group, methods) {
   const proto = Object.getPrototypeOf(inst);
@@ -16515,7 +17380,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
 var ZodIssueCode = {
   invalid_type: "invalid_type",
   too_big: "too_big",
@@ -16541,7 +17406,7 @@ var ZodFirstPartyTypeKind;
 /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
 })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
 var z = {
   ...schemas_exports2,
   ...checks_exports2,
@@ -17021,7 +17886,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = {};
 __export(coerce_exports, {
   bigint: () => bigint3,
@@ -17046,10 +17911,10 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// ../../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
+// ../deepseek-harness/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 config(en_default());
 
-// remote.js
+// mode/remote.js
 var _deepseek_ai_dsh_api_meeting_controller_meeting_assistantMode_parameter_0$schema$value;
 var _deepseek_ai_dsh_api_meeting_controller_meeting_assistantMode_parameter_0$schema = () => _deepseek_ai_dsh_api_meeting_controller_meeting_assistantMode_parameter_0$schema$value ??= external_exports.intersection(external_exports.string(), external_exports.unknown());
 var _deepseek_ai_dsh_api_meeting_controller_meeting_assistantMode_parameter_1$schema$value;
@@ -17653,7 +18518,10 @@ var TYPERT_REMOTE = {
 };
 var remote_default = TYPERT_REMOTE;
 
-// src/remote-extras.ts
+// packages/meeting-controller/src/usage-types.ts
+var usageKinds = ["chat", "assist", "summary", "correction", "recognition", "refine", "tool"];
+
+// mode/src/remote-extras.ts
 function withTextTest(face) {
   const key = face.descriptors ? "descriptors" : "invocations";
   const items = face[key];
@@ -17675,6 +18543,19 @@ function withTextTest(face) {
     result: { mode: "strict", typeSymbol: "dsh-meeting-mode#meeting/refineMeeting:result", create: () => external_exports.void() },
     sourceLocation: { file: "packages/meeting-controller/src/index.ts", line: 1, column: 3 }
   };
+  const recordingMethods = ["deleteRecording", "generateMeetingSummary"].map((method) => ({
+    ...seed,
+    id: `dsh-meeting-mode#meeting/${method}`,
+    method,
+    parameters: [seed.parameters[0], {
+      ...seed.parameters[1],
+      name: "meetingId",
+      wire: "meetingId",
+      codec: { mode: "strict", typeSymbol: `dsh-meeting-mode#meeting/${method}:meetingId`, create: () => external_exports.string().min(1).max(128) }
+    }],
+    result: { mode: "strict", typeSymbol: `dsh-meeting-mode#meeting/${method}:result`, create: () => external_exports.void() }
+  }));
+  const language = external_exports.string().refine(isSpeechLanguage);
   const extended = (item) => {
     switch (item.method) {
       case "followAssistant":
@@ -17686,16 +18567,34 @@ function withTextTest(face) {
         return {
           ...item,
           result: { ...item.result, create: () => item.result.create().extend({
-            providers: external_exports.array(external_exports.object({ id: external_exports.string(), label: external_exports.string(), fileLabel: external_exports.string().optional(), credentialRef: external_exports.string() })).readonly(),
+            providers: external_exports.array(external_exports.object({
+              id: external_exports.string(),
+              label: external_exports.string(),
+              fileLabel: external_exports.string().optional(),
+              credentialRef: external_exports.string(),
+              languages: external_exports.array(language).readonly().optional(),
+              fileLanguages: external_exports.array(language).readonly().optional()
+            })).readonly(),
             refineProvider: external_exports.string().optional()
           }) }
+        };
+      case "enrollVoice":
+        return {
+          ...item,
+          parameters: item.parameters.map((parameter) => ({
+            ...parameter,
+            codec: { ...parameter.codec, create: () => parameter.codec.create().extend({ language: external_exports.enum(["zh", "en"]).optional() }) }
+          }))
         };
       case "start":
         return {
           ...item,
           parameters: item.parameters.map((parameter, index) => index !== 1 ? parameter : {
             ...parameter,
-            codec: { ...parameter.codec, create: () => parameter.codec.create().extend({ refineProvider: external_exports.string().min(1).max(128).optional() }) }
+            codec: { ...parameter.codec, create: () => parameter.codec.create().extend({
+              language: language.optional(),
+              refineProvider: external_exports.string().min(1).max(128).nullable().optional()
+            }) }
           })
         };
       default:
@@ -17706,6 +18605,17 @@ function withTextTest(face) {
   const enroll = items.find((item) => item.method === "enrollVoice");
   if (!environment || !enroll) throw new Error("Meeting environment or voice enrollment invocation is unavailable");
   const termSchema = external_exports.object({ term: external_exports.string(), heardAs: external_exports.array(external_exports.string()).readonly(), status: external_exports.enum(["candidate", "confirmed"]), source: external_exports.enum(["auto", "user"]), meetings: external_exports.number(), updatedAt: external_exports.string() });
+  const usageTotal = external_exports.object({
+    usd: external_exports.number().nonnegative(),
+    cny: external_exports.number().nonnegative(),
+    calls: external_exports.number().int().nonnegative(),
+    unpriced: external_exports.number().int().nonnegative(),
+    pending: external_exports.number().int().nonnegative(),
+    inputTokens: external_exports.number().nonnegative(),
+    outputTokens: external_exports.number().nonnegative(),
+    audioMs: external_exports.number().nonnegative()
+  });
+  const usageBreakdown = external_exports.array(usageTotal.extend({ kind: external_exports.enum(usageKinds) }));
   const addedMethod = (method, line, parameter, result) => ({
     ...parameter === void 0 ? environment : enroll,
     id: `dsh-meeting-mode#meeting/${method}`,
@@ -17719,30 +18629,204 @@ function withTextTest(face) {
     addedMethod("saveVocabularyTerm", 3, () => external_exports.object({ term: external_exports.string().min(1).max(80), heardAs: external_exports.array(external_exports.string().max(80)).max(20).optional(), status: external_exports.enum(["candidate", "confirmed"]) }), () => external_exports.void()),
     addedMethod("deleteVocabularyTerm", 4, () => external_exports.string().min(1).max(80), () => external_exports.void()),
     addedMethod("deleteMeeting", 5, () => external_exports.string().min(1).max(128), () => external_exports.void()),
-    addedMethod("deletedMeetings", 6, void 0, () => external_exports.array(external_exports.string()).readonly())
+    addedMethod("deletedMeetings", 6, void 0, () => external_exports.array(external_exports.string()).readonly()),
+    addedMethod("voiceprintStatus", 7, void 0, () => external_exports.object({ legacy: external_exports.boolean(), zh: external_exports.boolean(), en: external_exports.boolean() })),
+    addedMethod("meetingUsage", 8, () => external_exports.string().min(1).max(128).nullable(), () => external_exports.object({
+      current: usageTotal.nullable(),
+      overall: usageTotal,
+      breakdown: usageBreakdown,
+      overallBreakdown: usageBreakdown,
+      incomplete: external_exports.boolean()
+    }))
   ];
-  return { ...face, [key]: [...items.map(extended), test, refine2, ...added] };
+  return { ...face, [key]: [...items.map(extended), test, refine2, ...recordingMethods, ...added] };
 }
 
-// src/remote-face.ts
+// mode/src/remote-face.ts
 var TYPERT_REMOTE2 = withTextTest(remote_default);
 var remote_face_default = TYPERT_REMOTE2;
 
-// src/client.tsx
-var import_jsx_runtime11 = require("react/jsx-runtime");
-function rememberedRefineProvider2() {
-  try {
-    return globalThis.localStorage?.getItem("dsh-meeting:refine-provider") || void 0;
-  } catch {
-    return void 0;
-  }
+// mode/src/UsageView.tsx
+var import_react13 = require("react");
+var import_jsx_runtime15 = require("react/jsx-runtime");
+var zhUsage = {
+  usageTitle: "\u7528\u91CF\u4E0E\u8D39\u7528",
+  usageCurrent: "\u672C\u6B21\u4F1A\u8BAE",
+  usageOverall: "\u4F1A\u8BAE\u6A21\u5F0F\u7D2F\u8BA1",
+  usageEstimate: "\u6309\u516C\u5F00\u8D39\u7387\u4F30\u7B97 \xB7 \u81EA\u542F\u7528\u7EDF\u8BA1\u8D77",
+  usageDetails: "\u516C\u5F00\u8D39\u7387\u4F30\u7B97\u3002DeepSeek \u6309\u9AD8\u5CF0\u8D39\u7387\uFF0C\u8BED\u97F3\u6309\u6240\u9009\u670D\u52A1\u7684\u6807\u51C6\u8D39\u7387\u3002\u4F18\u60E0\u3001\u8D60\u9001\u989D\u5EA6\u548C\u670D\u52A1\u5546\u8D26\u5355\u53EF\u80FD\u4E0D\u540C\u3002",
+  usagePending: "\u8FDB\u884C\u4E2D {count} \u6B21",
+  usageUnpriced: "{count} \u6B21\u8D39\u7528\u672A\u77E5",
+  usageUnavailable: "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u7528\u91CF",
+  usageLoading: "\u6B63\u5728\u8BFB\u53D6\u7528\u91CF\u2026",
+  usageIncomplete: "\u90E8\u5206\u7528\u91CF\u8BB0\u5F55\u65E0\u6CD5\u8BFB\u53D6\u6216\u4FDD\u5B58\u3002",
+  usageEmpty: "\u5F53\u524D\u8FD8\u6CA1\u6709 API \u6216\u5DE5\u5177\u8C03\u7528\u3002",
+  usageCalls: "{count} \u6B21",
+  usageTokens: "\u8F93\u5165 {input} \xB7 \u8F93\u51FA {output} tokens",
+  usageTime: "{minutes} \u5206 {seconds} \u79D2",
+  usage_chat: "\u5BF9\u8BDD\u4E0E\u5B50\u4EFB\u52A1",
+  usage_assist: "\u534F\u52A9",
+  usage_summary: "\u603B\u7ED3",
+  usage_correction: "\u8F6C\u5199\u6587\u672C\u6821\u6B63",
+  usage_recognition: "\u5B9E\u65F6\u8BC6\u522B",
+  usage_refine: "\u5F55\u97F3\u6821\u51C6",
+  usage_tool: "\u5DE5\u5177\u8C03\u7528"
+};
+var enUsage = {
+  usageTitle: "Usage and cost",
+  usageCurrent: "This meeting",
+  usageOverall: "Meeting mode total",
+  usageEstimate: "List price estimate \xB7 since metering began",
+  usageDetails: "Estimates use published rates. DeepSeek uses peak rates and speech uses standard rates. Discounts, credits and provider bills may differ.",
+  usagePending: "{count} in progress",
+  usageUnpriced: "{count} with unknown costs",
+  usageUnavailable: "Usage is temporarily unavailable",
+  usageLoading: "Loading usage\u2026",
+  usageIncomplete: "Some usage could not be read or saved.",
+  usageEmpty: "No API or tool usage recorded yet.",
+  usageCalls: "{count} calls",
+  usageTokens: "{input} input \xB7 {output} output tokens",
+  usageTime: "{minutes} min {seconds} sec",
+  usage_chat: "Chat and subtasks",
+  usage_assist: "Assist",
+  usage_summary: "Summary",
+  usage_correction: "Transcript correction",
+  usage_recognition: "Live recognition",
+  usage_refine: "Recording calibration",
+  usage_tool: "Tool calls"
+};
+function useMeetingUsage(read2, id, active) {
+  const [state, setState] = (0, import_react13.useState)();
+  (0, import_react13.useEffect)(() => {
+    if (!active) return;
+    let done = false;
+    let timer;
+    async function refresh() {
+      try {
+        const report = await read2(id);
+        if (!done) setState({ id, report });
+      } catch {
+        if (!done) setState((prior) => ({ id, report: prior?.id === id ? prior.report : void 0, failed: true }));
+      } finally {
+        if (!done) timer = setTimeout(refresh, 2500);
+      }
+    }
+    void refresh();
+    return () => {
+      done = true;
+      clearTimeout(timer);
+    };
+  }, [read2, id, active]);
+  return state?.id === id ? state : void 0;
 }
+function money(usage) {
+  const format = (amount, symbol2) => amount > 0 && amount < 1e-4 ? `<${symbol2}0.0001` : symbol2 + new Intl.NumberFormat(void 0, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(amount);
+  const known = [
+    ...usage.cny > 0 ? [format(usage.cny, "\xA5")] : [],
+    ...usage.usd > 0 ? [format(usage.usd, "US$")] : []
+  ];
+  if (known.length > 0) return known.join(" \xB7 ");
+  if (usage.unpriced || usage.pending) return "\u2014";
+  return "\xA50.00";
+}
+function Cost({ total, t }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "meeting-usage-cost", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("strong", { children: total ? money(total) : "\u2014" }),
+    total !== null && total !== void 0 && (total.unpriced > 0 || total.pending > 0) && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { children: [
+      ...total.unpriced > 0 ? [t("usageUnpriced", { count: total.unpriced })] : [],
+      ...total.pending > 0 ? [t("usagePending", { count: total.pending })] : []
+    ].join(" \xB7 ") })
+  ] });
+}
+function Breakdown({ title, total, rows, t }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("details", { className: "meeting-usage-breakdown", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("summary", { children: [
+      title,
+      " \xB7 ",
+      t("usageCalls", { count: total.calls })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dl", { children: rows.map((row) => {
+      const seconds = Math.round(row.audioMs / 1e3);
+      return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("dt", { children: [
+          t(`usage_${row.kind}`),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("small", { children: [
+            t("usageCalls", { count: row.calls }),
+            ...row.kind === "recognition" || row.kind === "refine" ? [t("usageTime", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })] : [],
+            ...row.inputTokens || row.outputTokens ? [t("usageTokens", { input: row.inputTokens.toLocaleString(), output: row.outputTokens.toLocaleString() })] : []
+          ].join(" \xB7 ") })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dd", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Cost, { total: row, t }) })
+      ] }, row.kind);
+    }) })
+  ] });
+}
+function UsageView({ state, detail, t }) {
+  const report = state?.report;
+  const notes = state?.failed ? t("usageUnavailable") : report?.incomplete ? t("usageIncomplete") : void 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("section", { className: "meeting-usage", "data-detail": detail === true, "aria-label": t("usageTitle"), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "meeting-usage-title", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("strong", { children: t("usageTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { title: t("usageDetails"), children: t("usageEstimate") })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("dl", { className: "meeting-usage-totals", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dt", { children: t("usageCurrent") }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dd", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Cost, { total: report?.current, t }) })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dt", { children: t("usageOverall") }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("dd", { children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Cost, { total: report?.overall, t }) })
+      ] })
+    ] }),
+    notes !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { role: "status", children: notes }),
+    report === void 0 && !state?.failed && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { role: "status", children: t("usageLoading") }),
+    detail && report && report.breakdown.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { children: t("usageEmpty") }),
+    detail && report?.current && report.breakdown.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Breakdown, { title: t("usageCurrent"), total: report.current, rows: report.breakdown, t }),
+    detail && report && report.overallBreakdown.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Breakdown, { title: t("usageOverall"), total: report.overall, rows: report.overallBreakdown, t })
+  ] });
+}
+
+// mode/src/client.tsx
+var import_jsx_runtime16 = require("react/jsx-runtime");
 var name = "dsh-meeting-mode";
 var inject = ["slots", "layout", "locale", "sessions", "uiSession", "uiConversation", "uiWorkspace", "remote", "remote.credentials", "remote.session"];
 var PANEL = "meeting";
 var NS2 = "meeting-shell";
-var zh2 = { title: "\u4F1A\u8BAE\u6A21\u5F0F", newMeeting: "\u65B0\u5EFA\u4F1A\u8BAE", list: "\u4F1A\u8BAE\u5DE5\u4F5C\u533A", return: "\u8FD4\u56DE DSH", empty: "\u65B0\u5EFA\u4E00\u573A\u4F1A\u8BAE\uFF0C\u6216\u4ECE\u5DE6\u4FA7\u9009\u62E9\u5DF2\u6709\u4F1A\u8BAE\u3002", unnamed: "\u672A\u547D\u540D\u4F1A\u8BAE", chat: "\u5BF9\u8BDD", assist: "\u534F\u52A9", meeting: "\u4F1A\u8BAE", trajectory: "\u8F68\u8FF9", controls: "\u4F1A\u8BAE\u63A7\u5236", loading: "\u6B63\u5728\u6253\u5F00\u4F1A\u8BAE\u2026", retry: "\u91CD\u8BD5", search: "\u641C\u7D22\u4F1A\u8BAE", hide: "\u6536\u8D77", resizeList: "\u8C03\u6574\u4F1A\u8BAE\u5217\u8868\u5BBD\u5EA6", resizeControls: "\u8C03\u6574\u4F1A\u8BAE\u63A7\u5236\u5BBD\u5EA6", remove: "\u5220\u9664\u4F1A\u8BAE", removeConfirm: "\u5220\u9664\u8FD9\u573A\u4F1A\u8BAE\uFF1F\u8F6C\u5199\u548C\u5F55\u97F3\u4F1A\u4E00\u8D77\u79FB\u9664\uFF0C30 \u5929\u540E\u5F7B\u5E95\u6E05\u9664\u3002", removeAction: "\u5220\u9664", cancel: "\u53D6\u6D88", note: "\u7B14\u8BB0", save: "\u4FDD\u5B58\u7B14\u8BB0", refresh: "\u66F4\u65B0\u7B14\u8BB0", emptyChat: "\u5728\u8FD9\u91CC\u8BA8\u8BBA\u4F1A\u8BAE\uFF0C\u6216\u5207\u6362\u5230\u300C\u4F1A\u8BAE\u300D\u67E5\u770B\u8F6C\u5199\u3002", emptyTrajectory: "\u5F00\u59CB\u5BF9\u8BDD\u540E\uFF0C\u6A21\u578B\u7684\u6267\u884C\u6B65\u9AA4\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002" };
-var en2 = { title: "Meeting mode", newMeeting: "New meeting", list: "Meeting workspace", return: "Return to DSH", empty: "Create a meeting or choose one from the list.", unnamed: "Untitled meeting", chat: "Chat", assist: "Assist", meeting: "Meeting", trajectory: "Trajectory", controls: "Meeting controls", loading: "Opening meeting\u2026", retry: "Retry", search: "Search meetings", hide: "Collapse", resizeList: "Resize the meeting list", resizeControls: "Resize the meeting controls", remove: "Delete meeting", removeConfirm: "Delete this meeting? Its transcript and recordings go with it and are erased after 30 days.", removeAction: "Delete", cancel: "Cancel", note: "Notes", save: "Save notes", refresh: "Refresh notes", emptyChat: "Discuss the meeting here, or switch to Meeting to see the transcript.", emptyTrajectory: "Model steps will appear here after the conversation begins." };
+var MEETING_TABS = ["summary", "chat", "assist", "meeting", "trajectory"];
+var SHELL_TABS = [...MEETING_TABS, "vocabulary"];
+var zh2 = { title: "\u4F1A\u8BAE\u6A21\u5F0F", newMeeting: "\u65B0\u5EFA\u4F1A\u8BAE", list: "\u4F1A\u8BAE\u5DE5\u4F5C\u533A", return: "\u8FD4\u56DE DSH", empty: "\u65B0\u5EFA\u4E00\u573A\u4F1A\u8BAE\uFF0C\u6216\u4ECE\u5DE6\u4FA7\u9009\u62E9\u5DF2\u6709\u4F1A\u8BAE\u3002", unnamed: "\u672A\u547D\u540D\u4F1A\u8BAE", chat: "\u5BF9\u8BDD", assist: "\u534F\u52A9", meeting: "\u4F1A\u8BAE", trajectory: "\u8F68\u8FF9", controls: "\u4F1A\u8BAE\u63A7\u5236", loading: "\u6B63\u5728\u6253\u5F00\u4F1A\u8BAE\u2026", retry: "\u91CD\u8BD5", search: "\u641C\u7D22\u4F1A\u8BAE", hide: "\u6536\u8D77", resizeList: "\u8C03\u6574\u4F1A\u8BAE\u5217\u8868\u5BBD\u5EA6", resizeControls: "\u8C03\u6574\u4F1A\u8BAE\u63A7\u5236\u5BBD\u5EA6", remove: "\u5220\u9664\u4F1A\u8BAE", removeConfirm: "\u5220\u9664\u8FD9\u573A\u4F1A\u8BAE\uFF1F\u8F6C\u5199\u548C\u5F55\u97F3\u4F1A\u4E00\u8D77\u79FB\u9664\uFF0C30 \u5929\u540E\u5F7B\u5E95\u6E05\u9664\u3002", removeAction: "\u5220\u9664", cancel: "\u53D6\u6D88", split: "\u4E0A\u4E0B\u5206\u5C4F", closeSplit: "\u5173\u95ED\u4E0A\u4E0B\u5206\u5C4F", lowerPane: "\u4E0B\u5C4F", emptyChat: "\u81EA\u7531\u4E0E AI \u5BF9\u8BDD", emptyTrajectory: "\u5F00\u59CB\u5BF9\u8BDD\u540E\uFF0C\u6A21\u578B\u7684\u6267\u884C\u6B65\u9AA4\u4F1A\u663E\u793A\u5728\u8FD9\u91CC\u3002" };
+var en2 = { title: "Meeting mode", newMeeting: "New meeting", list: "Meeting workspace", return: "Return to DSH", empty: "Create a meeting or choose one from the list.", unnamed: "Untitled meeting", chat: "Chat", assist: "Assist", meeting: "Meeting", trajectory: "Trajectory", controls: "Meeting controls", loading: "Opening meeting\u2026", retry: "Retry", search: "Search meetings", hide: "Collapse", resizeList: "Resize the meeting list", resizeControls: "Resize the meeting controls", remove: "Delete meeting", removeConfirm: "Delete this meeting? Its transcript and recordings go with it and are erased after 30 days.", removeAction: "Delete", cancel: "Cancel", split: "Split top and bottom", closeSplit: "Close split view", lowerPane: "Bottom pane", emptyChat: "Chat freely with AI", emptyTrajectory: "Model steps will appear here after the conversation begins." };
+Object.assign(zh2, zhUsage, {
+  vocabulary: "\u8BCD\u5178",
+  resizeSplit: "\u8C03\u6574\u4E0A\u4E0B\u5206\u5C4F\u9AD8\u5EA6",
+  summary: "\u603B\u7ED3",
+  summaryEmpty: "\u6709\u8F6C\u5199\u7684\u4F1A\u8BAE\u7ED3\u675F\u540E\uFF0CDeepSeek \u4F1A\u81EA\u52A8\u751F\u6210\u603B\u7ED3\u3002",
+  summaryLive: "\u4F1A\u8BAE\u7ED3\u675F\u540E\u4F1A\u751F\u6210\u603B\u7ED3\u3002",
+  summaryPending: "DeepSeek \u6B63\u5728\u6574\u7406\u603B\u7ED3\uFF0C\u8BF7\u7A0D\u7B49\u2026",
+  summaryNoTranscript: "\u8FD9\u6BB5\u5F55\u97F3\u6CA1\u6709\u53EF\u603B\u7ED3\u7684\u8F6C\u5199\u3002",
+  summaryGenerate: "\u751F\u6210\u603B\u7ED3",
+  summaryRetry: "\u91CD\u8BD5",
+  summaryFailed: "\u603B\u7ED3\u751F\u6210\u5931\u8D25",
+  summaryInterrupted: "\u4E0A\u6B21\u751F\u6210\u5DF2\u4E2D\u65AD",
+  summarySource: "\u4F7F\u7528\u8FD9\u6BB5\u5F55\u97F3\u7684\u8F6C\u5199\u751F\u6210\u7EAA\u8981",
+  summaryRecording: "\u5F55\u97F3\u65F6\u95F4"
+});
+Object.assign(en2, enUsage, {
+  vocabulary: "Dictionary",
+  resizeSplit: "Resize the split panes",
+  summary: "Summary",
+  summaryEmpty: "DeepSeek summarizes meetings with transcripts after they end.",
+  summaryLive: "The summary will be generated after the meeting ends.",
+  summaryPending: "DeepSeek is preparing the summary. Please wait\u2026",
+  summaryNoTranscript: "This recording has no transcript to summarize.",
+  summaryGenerate: "Generate summary",
+  summaryRetry: "Retry",
+  summaryFailed: "Summary failed",
+  summaryInterrupted: "The previous attempt was interrupted",
+  summarySource: "Create meeting notes from this recording\u2019s transcript",
+  summaryRecording: "Recording time"
+});
 function meetingLabel(title) {
   return title?.replace(/^会议 \d{4}\/(\d{1,2})\/(\d{1,2}) (\d{1,2}:\d{2}):\d{2}$/, "\u4F1A\u8BAE $1\u6708$2\u65E5 $3");
 }
@@ -17755,8 +18839,8 @@ function isMeeting(session) {
 var narrowShell = () => globalThis.matchMedia?.("(max-width:900px)").matches === true;
 var launchedAsMeetingApp = () => globalThis.navigator?.standalone === true || globalThis.matchMedia?.("(display-mode: standalone)").matches === true;
 function usePanel(name2, limits) {
-  const [layout, setLayout] = (0, import_react8.useState)(() => readPanelLayout(name2, limits));
-  const save = (0, import_react8.useCallback)((next) => {
+  const [layout, setLayout] = (0, import_react14.useState)(() => readPanelLayout(name2, limits));
+  const save = (0, import_react14.useCallback)((next) => {
     setLayout(next);
     writePanelLayout(name2, next);
   }, [name2]);
@@ -17773,7 +18857,7 @@ function PanelResizer({ panel, edge, label }) {
     const rect = self.getBoundingClientRect();
     return clampPanelWidth(edge === "start" ? clientX - rect.left : rect.right - clientX, limits, rect.width, main.getBoundingClientRect().width);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
     "div",
     {
       className: "meeting-resizer",
@@ -17813,21 +18897,26 @@ function PanelResizer({ panel, edge, label }) {
     }
   );
 }
-function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, listRemoved, leave, renderSlot, SessionProvider, t }) {
+function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, listRemoved, leave, vocabulary, loadSpeechEnvironment, loadUsage, credentials, meetingCopy, renderSlot, SessionProvider, t }) {
   const panel = usePanelInfo((value) => value);
   const catalog = useSessions((value) => value);
-  const [selected, setSelected] = (0, import_react8.useState)(null);
-  const [navOpen, setNavOpen] = (0, import_react8.useState)(false);
+  const [selected, setSelected] = (0, import_react14.useState)(null);
+  const [navOpen, setNavOpen] = (0, import_react14.useState)(false);
   const navPanel = usePanel("nav", NAV_LIMITS);
-  const [ready, setReady] = (0, import_react8.useState)(null);
-  const [error51, setError] = (0, import_react8.useState)("");
-  const [pending, setPending] = (0, import_react8.useState)(false);
-  const [query, setQuery] = (0, import_react8.useState)("");
-  const [retry, setRetry] = (0, import_react8.useState)(0);
-  const [removed, setRemoved] = (0, import_react8.useState)(() => /* @__PURE__ */ new Set());
-  const [confirming, setConfirming] = (0, import_react8.useState)(null);
-  const [removeError, setRemoveError] = (0, import_react8.useState)("");
-  (0, import_react8.useEffect)(() => {
+  const controlsPanel = usePanel("controls", CONTROLS_LIMITS);
+  const [controlsOpen, setControlsOpen] = (0, import_react14.useState)(false);
+  const [setup, setSetup] = (0, import_react14.useState)(null);
+  const [{ tab, lower, split }, setPanes] = (0, import_react14.useState)({ tab: "meeting", lower: "chat", split: false });
+  const id = (0, import_react14.useId)();
+  const [ready, setReady] = (0, import_react14.useState)(null);
+  const [error51, setError] = (0, import_react14.useState)("");
+  const [pending, setPending] = (0, import_react14.useState)(false);
+  const [query, setQuery] = (0, import_react14.useState)("");
+  const [retry, setRetry] = (0, import_react14.useState)(0);
+  const [removed, setRemoved] = (0, import_react14.useState)(() => /* @__PURE__ */ new Set());
+  const [confirming, setConfirming] = (0, import_react14.useState)(null);
+  const [removeError, setRemoveError] = (0, import_react14.useState)("");
+  (0, import_react14.useEffect)(() => {
     if (panel.activePanelId !== PANEL) return;
     let live = true;
     listRemoved().then((ids) => {
@@ -17840,8 +18929,12 @@ function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, list
     };
   }, [panel.activePanelId, listRemoved]);
   const active = panel.activePanelId === PANEL;
-  const shellRef = (0, import_react8.useRef)(null);
-  (0, import_react8.useEffect)(() => {
+  const speechServices = useSpeechServices(loadSpeechEnvironment, credentials, active);
+  const openSpeechSetup = (0, import_react14.useCallback)((kind = "recognition", providerId) => {
+    setSetup({ kind, ...providerId === void 0 ? {} : { providerId } });
+  }, []);
+  const shellRef = (0, import_react14.useRef)(null);
+  (0, import_react14.useEffect)(() => {
     if (!active || !shellRef.current) return;
     const overlay = shellRef.current.closest("[data-shell-overlay]");
     if (!overlay) return;
@@ -17854,9 +18947,12 @@ function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, list
       node.inert = prior[index];
     });
   }, [active]);
-  const rows = catalog.ids.map((id) => catalog.byId[id]).filter((row) => row && isMeeting(row) && !removed.has(row.id)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const rows = catalog.ids.map((id2) => catalog.byId[id2]).filter((row) => row && isMeeting(row) && !removed.has(row.id)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   const current = selected !== null && !removed.has(selected) ? selected : rows[0]?.id ?? null;
-  (0, import_react8.useEffect)(() => {
+  const usage = useMeetingUsage(loadUsage, current, active);
+  const canSplit = ready !== null && (tab === "meeting" || tab === "assist");
+  const splitVisible = canSplit && split;
+  (0, import_react14.useEffect)(() => {
     if (!active || !current) {
       setReady(null);
       return;
@@ -17888,12 +18984,12 @@ function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, list
       setPending(false);
     }
   }
-  async function confirmRemove(id) {
+  async function confirmRemove(id2) {
     setPending(true);
     setRemoveError("");
     try {
-      await removeMeeting(id);
-      setRemoved((prior) => new Set(prior).add(id));
+      await removeMeeting(id2);
+      setRemoved((prior) => new Set(prior).add(id2));
       setConfirming(null);
     } catch (error52) {
       setRemoveError(error52.message ?? String(error52));
@@ -17901,115 +18997,217 @@ function Shell({ usePanelInfo, useSessions, acquire, create, removeMeeting, list
       setPending(false);
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { ref: shellRef, "data-meeting-shell": "on", "data-nav-open": navOpen, "data-nav-collapsed": navPanel.layout.collapsed, className: "meeting-shell", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-list-toggle", "aria-label": t("list"), "aria-expanded": narrowShell() ? navOpen : !navPanel.layout.collapsed, onClick: () => {
+  function selectTab(next) {
+    setPanes((current2) => {
+      const splitTab = next === "meeting" || next === "assist";
+      const priorSplitTab = current2.tab === "meeting" || current2.tab === "assist";
+      const lower2 = splitTab && next === current2.lower ? current2.split && priorSplitTab ? current2.tab : "chat" : current2.lower;
+      return { ...current2, tab: next, lower: lower2 };
+    });
+  }
+  const selectLower = (view) => setPanes((current2) => ({ ...current2, lower: view }));
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { ref: shellRef, "data-meeting-shell": "on", "data-nav-open": navOpen, "data-nav-collapsed": navPanel.layout.collapsed, className: "meeting-shell", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-list-toggle", "aria-label": t("list"), "aria-expanded": narrowShell() ? navOpen : !navPanel.layout.collapsed, onClick: () => {
       if (narrowShell()) setNavOpen(!navOpen);
       else navPanel.save({ ...navPanel.layout, collapsed: false });
     }, children: "\u2630" }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("aside", { className: "meeting-nav", style: navPanel.style, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { "data-window-drag": true, className: "meeting-brand", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(MeetingIcon, {}),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("aside", { className: "meeting-nav", style: navPanel.style, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { "data-window-drag": true, className: "meeting-brand", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(MeetingIcon, {}),
         t("title"),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-nav-close", onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-nav-close", onClick: () => {
           if (narrowShell()) setNavOpen(false);
           else navPanel.save({ ...navPanel.layout, collapsed: true });
         }, children: t("hide") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-primary", onClick: newMeeting, disabled: pending, children: t("newMeeting") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("list") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("input", { "aria-label": t("search"), placeholder: t("search"), value: query, onChange: (event) => setQuery(event.target.value) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-list", children: rows.filter((row) => (row.title ?? "").toLowerCase().includes(query.toLowerCase())).map((row) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-row", "data-selected": current === row.id, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-open", "data-selected": current === row.id, onClick: () => {
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-primary", onClick: newMeeting, disabled: pending, children: t("newMeeting") }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("h2", { children: t("list") }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { "aria-label": t("search"), placeholder: t("search"), value: query, onChange: (event) => setQuery(event.target.value) }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "meeting-list", children: rows.filter((row) => (row.title ?? "").toLowerCase().includes(query.toLowerCase())).map((row) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "meeting-row", "data-selected": current === row.id, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-row-open", "data-selected": current === row.id, onClick: () => {
           setSelected(row.id);
           setNavOpen(false);
         }, children: meetingLabel(row.title) || t("unnamed") }),
-        isDeletable(row) && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-remove", "aria-label": t("remove"), title: t("remove"), onClick: () => {
+        isDeletable(row) && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-row-remove", "aria-label": t("remove"), title: t("remove"), onClick: () => {
           setRemoveError("");
           setConfirming(row.id);
         }, children: "\xD7" }),
-        confirming === row.id && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-row-confirm", role: "alertdialog", "aria-label": t("remove"), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { children: t("removeConfirm") }),
-          removeError && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: removeError }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: pending, onClick: () => setConfirming(null), children: t("cancel") }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-row-confirm-delete", disabled: pending, onClick: () => confirmRemove(row.id), children: t("removeAction") })
+        confirming === row.id && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "meeting-row-confirm", role: "alertdialog", "aria-label": t("remove"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { children: t("removeConfirm") }),
+          removeError && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { role: "alert", children: removeError }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { disabled: pending, onClick: () => setConfirming(null), children: t("cancel") }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-row-confirm-delete", disabled: pending, onClick: () => confirmRemove(row.id), children: t("removeAction") })
           ] })
         ] })
       ] }, row.id)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-return", onClick: leave, children: t("return") })
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-return", onClick: leave, children: t("return") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(PanelResizer, { panel: navPanel, edge: "start", label: t("resizeList") }),
-    ready ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(SessionProvider, { session: ready, children: renderSlot("meeting.shell.body", {}) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("section", { className: "meeting-empty", children: error51 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: error51 }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { onClick: () => setRetry((value) => value + 1), children: t("retry") })
-    ] }) : current ? t("loading") : t("empty") })
-  ] });
-}
-function Body({ sessionId, useSessions, useTranscript, useMeetingState, useAssistant, useAssistantRecords, live, meetingCopy, renderSlot, renderFactorySlot, t }) {
-  const [tab, setTab] = (0, import_react8.useState)("meeting");
-  const [controlsOpen, setControlsOpen] = (0, import_react8.useState)(false);
-  const controlsPanel = usePanel("controls", CONTROLS_LIMITS);
-  const title = useSessions((value) => value.byId[sessionId]?.title);
-  const blank = useSessions((value) => value.byId[sessionId]?.blank ?? true);
-  const Views = (0, import_react8.useMemo)(() => function SelectedView({ renderSlot: renderSlot2 }) {
-    if (tab === "meeting") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(MeetingView2, { useTranscript, useMeetingState, onRefine: live.refine, recordings: live.recordings, t: meetingCopy }) });
-    if (tab === "assist") return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-owned-view", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(AssistView, { useTranscript, useAssistant, useAssistantRecords, live, t: meetingCopy }) });
-    if (tab === "chat" || blank) return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "meeting-owned-view", children: [
-      renderSlot2("conversation.session", { view: tab }),
-      blank && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-chat-empty", children: t(tab === "chat" ? "emptyChat" : "emptyTrajectory") })
-    ] });
-    return renderSlot2("conversation.session", { view: tab });
-  }, [tab, useTranscript, useMeetingState, useAssistant, useAssistantRecords, live, meetingCopy, blank, t]);
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "meeting-main", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("header", { "data-window-drag": true, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("strong", { children: meetingLabel(title) || t("unnamed") }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-controls-toggle", "aria-expanded": narrowShell() ? controlsOpen : !controlsPanel.layout.collapsed, onClick: () => {
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(PanelResizer, { panel: navPanel, edge: "start", label: t("resizeList") }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("section", { className: "meeting-main", "aria-label": tab === "vocabulary" ? t("title") : meetingLabel(catalog.byId[current]?.title) || t("title"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("header", { className: "meeting-toolbar", "data-window-drag": true, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("nav", { role: "tablist", "aria-label": t("title"), children: SHELL_TABS.map((view) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { type: "button", id: `${id}-${view}-tab`, role: "tab", "aria-selected": tab === view, "aria-controls": tab === view ? `${id}-${view}` : void 0, disabled: !ready && view !== "vocabulary", onClick: () => selectTab(view), children: t(view) }, view)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { type: "button", className: "meeting-controls-toggle", "aria-expanded": narrowShell() ? controlsOpen : !controlsPanel.layout.collapsed, onClick: () => {
           if (narrowShell()) setControlsOpen(!controlsOpen);
           else controlsPanel.save({ ...controlsPanel.layout, collapsed: false });
-        }, children: t("controls") })
+        }, children: t("controls") }),
+        canSplit && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { type: "button", className: "meeting-split-toggle", "aria-label": t("split"), "aria-pressed": splitVisible, title: t(splitVisible ? "closeSplit" : "split"), onClick: () => setPanes((current2) => ({ ...current2, split: !current2.split })), children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_dsh_client_ui_primitives8.IconCompareSplitOutlineRegular, { size: 18 }) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("nav", { role: "tablist", "aria-label": t("title"), children: ["chat", "assist", "meeting", "trajectory"].map((id) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { role: "tab", "aria-selected": tab === id, onClick: () => setTab(id), children: t(id) }, id)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "meeting-content", children: renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: { views: Views } }) })
+      tab === "vocabulary" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "meeting-panes", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("section", { id: `${id}-vocabulary`, role: "tabpanel", "aria-labelledby": `${id}-vocabulary-tab`, className: "meeting-content", "data-view": "vocabulary", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(VocabularyView, { vocabulary, t: meetingCopy }) }) }) : ready ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(SessionProvider, { session: ready, children: renderSlot("meeting.shell.body", { tab, lower, splitVisible, selectLower, id, refineProvider: speechServices.refineId, openSpeechSetup, usage }) }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("section", { id: `${id}-${tab}`, role: "tabpanel", "aria-labelledby": `${id}-${tab}-tab`, className: "meeting-empty", children: error51 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { role: "alert", children: error51 }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { onClick: () => setRetry((value) => value + 1), children: t("retry") })
+      ] }) : current ? t("loading") : t("empty") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(PanelResizer, { panel: controlsPanel, edge: "end", label: t("resizeControls") }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("aside", { className: "meeting-controls", "data-open": controlsOpen, "data-collapsed": controlsPanel.layout.collapsed, style: controlsPanel.style, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { className: "meeting-controls-close", onClick: () => {
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(PanelResizer, { panel: controlsPanel, edge: "end", label: t("resizeControls") }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("aside", { className: "meeting-controls", "data-open": controlsOpen, "data-collapsed": controlsPanel.layout.collapsed, style: controlsPanel.style, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { className: "meeting-controls-close", onClick: () => {
         if (narrowShell()) setControlsOpen(false);
         else controlsPanel.save({ ...controlsPanel.layout, collapsed: true });
       }, children: t("hide") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("controls") }),
-      renderSlot("meeting.shell.controls", {}),
-      renderSlot("meeting.shell.note", {})
-    ] })
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("h2", { children: t("controls") }),
+      ready ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(SessionProvider, { session: ready, children: renderSlot("meeting.shell.controls", { speechServices, openSpeechSetup }) }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { "data-meeting-tab": true, className: "meeting-speech-empty", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(SpeechServicePickers, { services: speechServices, openSetup: openSpeechSetup, t: meetingCopy }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { type: "button", className: "meeting-primary", onClick: () => openSpeechSetup(), children: meetingCopy("speechManageKeys") })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(UsageView, { state: usage, t })
+    ] }),
+    setup && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(SpeechSetup, { services: speechServices, selection: setup, close: () => setSetup(null), t: meetingCopy })
   ] });
 }
-function Note({ useAssistant, mount, save, refresh, t }) {
-  const snapshot = useAssistant((value) => value);
-  const [draft, setDraft] = (0, import_react8.useState)(null);
-  const [error51, setError] = (0, import_react8.useState)("");
-  const [busy, setBusy] = (0, import_react8.useState)(false);
-  (0, import_react8.useEffect)(() => mount(), [mount]);
-  async function update(operation) {
-    setBusy(true);
-    setError("");
+function SummaryView({ useTranscript, generate, t, meetingCopy }) {
+  const { meetings } = useTranscript((value) => value);
+  const labels = (0, import_react14.useMemo)(() => ({
+    code: { copyLabel: meetingCopy("assistCodeCopy"), copiedLabel: meetingCopy("assistCodeCopied") },
+    footnotes: meetingCopy("assistFootnotes")
+  }), [meetingCopy]);
+  const [selected, setSelected] = (0, import_react14.useState)(null);
+  const [requested, setRequested] = (0, import_react14.useState)(null);
+  const [error51, setError] = (0, import_react14.useState)(null);
+  const hasTranscript = (meeting2) => meeting2.segments.some((segment) => segment.text.trim());
+  const latest = meetings.at(-1);
+  const meeting = meetings.find((item) => item.meetingId === selected) ?? (latest?.stoppedAt === void 0 ? latest : meetings.findLast(hasTranscript) ?? latest);
+  const summary = meeting?.summary;
+  const pending = requested && meetings.some((item) => item.meetingId === requested.meetingId && item.summary === requested.previous) ? requested.meetingId : null;
+  const requestError = error51?.meetingId === meeting?.meetingId ? error51?.message : void 0;
+  const failure = requestError ?? (summary?.status === "failed" ? summary.interrupted ? t("summaryInterrupted") : summary.error : void 0);
+  const generating = pending === meeting?.meetingId || summary?.status === "pending";
+  const canGenerate = meeting !== void 0 && hasTranscript(meeting);
+  const date5 = meeting && new Date(meeting.startedAt);
+  async function request(meetingId) {
+    setRequested({ meetingId, previous: summary });
+    setError(null);
     try {
-      await operation();
-      setDraft(null);
-    } catch (error52) {
-      setError(error52.message ?? String(error52));
-    } finally {
-      setBusy(false);
+      await generate(meetingId);
+    } catch (failure2) {
+      setRequested(null);
+      setError({ meetingId, message: failure2 instanceof Error ? failure2.message : String(failure2) });
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("section", { className: "meeting-note", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("h2", { children: t("note") }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("textarea", { "aria-label": t("note"), value: draft ?? snapshot.note.text, onChange: (event) => setDraft(event.target.value) }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: busy || draft === null, onClick: () => update(() => save(draft)), children: t("save") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { disabled: busy, onClick: () => update(refresh), children: t("refresh") })
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("section", { "aria-label": t("summary"), className: "meeting-summary", children: [
+    meetings.length > 1 && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "meeting-summary-picker", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("select", { "aria-label": t("summaryRecording"), value: meeting.meetingId, onChange: (event) => setSelected(event.target.value), children: meetings.map((item) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("option", { value: item.meetingId, children: new Date(item.startedAt).toLocaleString() }, item.meetingId)) }) }),
+    summary?.status === "complete" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("article", { className: "meeting-summary-document", children: [
+      meetings.length === 1 && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("time", { dateTime: date5.toISOString(), children: date5.toLocaleString() }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_dsh_client_ui_primitives8.MarkdownText, { text: summary.text, streaming: false, variant: "compact", labels })
+    ] }, meeting.meetingId) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "meeting-summary-placeholder", children: !meeting ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { children: t("summaryEmpty") }) : meeting.stoppedAt === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { children: t("summaryLive") }) : generating ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { role: "status", children: t("summaryPending") }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+      failure !== void 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("p", { role: "alert", children: [
+        t("summaryFailed"),
+        " \xB7 ",
+        failure
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { children: t(canGenerate ? "summarySource" : "summaryNoTranscript") }),
+      canGenerate && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "meeting-primary",
+          disabled: pending !== null,
+          onClick: () => {
+            void request(meeting.meetingId);
+          },
+          children: t(failure === void 0 ? "summaryGenerate" : "summaryRetry")
+        }
+      )
+    ] }) })
+  ] });
+}
+function Body({ sessionId, useSessions, useTranscript, useMeetingState, useAssistant, useAssistantRecords, live, meetingCopy, renderFactorySlot, t, tab, lower, splitVisible, selectLower, id, refineProvider, openSpeechSetup, usage }) {
+  const [splitHeight, setSplitHeight] = (0, import_react14.useState)(readSplitHeight);
+  const conversationViews = (0, import_react14.useMemo)(() => {
+    function Views({ renderSlot, view }) {
+      const blank = useSessions((value) => value.byId[sessionId]?.blank ?? true);
+      const content = renderSlot("conversation.session", { view });
+      if (view === "trajectory" && !blank) return content;
+      return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "meeting-owned-view", children: [
+        content,
+        blank && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "meeting-chat-empty", children: t(view === "chat" ? "emptyChat" : "emptyTrajectory") })
+      ] });
+    }
+    return {
+      chat: (props) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Views, { ...props, view: "chat" }),
+      trajectory: (props) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Views, { ...props, view: "trajectory" })
+    };
+  }, [sessionId, useSessions, t]);
+  function paneContent(view) {
+    switch (view) {
+      case "summary":
+        return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(SummaryView, { useTranscript, generate: live.generateSummary, t, meetingCopy }, sessionId);
+      case "meeting":
+        return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(MeetingView2, { useTranscript, useMeetingState, onRefine: (meetingId) => {
+          if (refineProvider) live.refine(meetingId, refineProvider);
+          else openSpeechSetup("refine");
+        }, recordings: live.recordings, t: meetingCopy });
+      case "assist":
+        return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(AssistView, { useTranscript, useAssistant, useAssistantRecords, live, t: meetingCopy });
+      case "chat":
+      case "trajectory":
+        return renderFactorySlot("conversation.content", { variant: "embedded", phase: "active", hero: false }, { slots: { views: conversationViews[view] } });
+    }
+  }
+  function renderPane(view, position) {
+    const top = position === "top";
+    return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+      "section",
+      {
+        id: `${id}-${view}`,
+        className: "meeting-content",
+        "data-view": view,
+        "data-pane": position,
+        role: top ? "tabpanel" : void 0,
+        "aria-labelledby": top ? `${id}-${view}-tab` : void 0,
+        "aria-label": top ? void 0 : t(view),
+        children: [
+          view === "trajectory" && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(UsageView, { state: usage, detail: true, t }),
+          paneContent(view)
+        ]
+      },
+      view
+    );
+  }
+  const splitStyle = { "--meeting-split-top": `${splitHeight}fr`, "--meeting-split-bottom": `${100 - splitHeight}fr` };
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "meeting-panes", "data-split": splitVisible, style: splitVisible ? splitStyle : void 0, children: [
+    renderPane(tab, "top"),
+    splitVisible && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "meeting-split-picker", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+        SplitDivider,
+        {
+          label: t("resizeSplit"),
+          controls: `${id}-${tab}`,
+          value: splitHeight,
+          resize: setSplitHeight,
+          save: (percent) => {
+            setSplitHeight(percent);
+            writeSplitHeight(percent);
+          }
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { children: [
+        t("lowerPane"),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("select", { value: lower, onChange: (event) => {
+          const view = MEETING_TABS.find((value) => value === event.currentTarget.value && value !== tab);
+          if (view !== void 0) selectLower(view);
+        }, children: MEETING_TABS.filter((view) => view !== tab).map((view) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("option", { value: view, children: t(view) }, view)) })
+      ] })
     ] }),
-    error51 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { role: "alert", children: error51 })
+    splitVisible && renderPane(lower, "bottom")
   ] });
 }
 async function apply3(ctx) {
@@ -18027,6 +19225,27 @@ async function apply3(ctx) {
           await ctx3.meetings.deleteMeeting(id);
         };
         const listRemoved = () => ctx3.meetings.deletedMeetings();
+        const loadUsage = async (id) => {
+          const result = await ctx3.remote.meeting.meetingUsage(id);
+          if (!result.ok) throw result.error;
+          return result.value;
+        };
+        const loadSpeechEnvironment = async () => {
+          const result = await ctx3.remote.meeting.environment();
+          if (!result.ok) throw result.error;
+          return result.value;
+        };
+        const credentials = {
+          describe: async (ref) => {
+            const result = await ctx3.remote.credentials.describe([ref]);
+            if (!result.ok) throw result.error;
+            return result.value[ref];
+          },
+          store: async (ref, value) => {
+            const result = await ctx3.remote.credentials.set(ref, value);
+            return result.ok ? void 0 : result.error.message;
+          }
+        };
         const create = async () => {
           const cwd = await ctx3.meetings.createMeetingDirectory();
           const id = await ctx3.sessions.create({ cwd });
@@ -18040,12 +19259,18 @@ async function apply3(ctx) {
         };
         ctx3.effect(() => ctx3.slots.inject("sidebar.panellist", () => ctx3.slots.register({ name: "sidebar.panellist", id: PANEL, order: -1, label: () => t("title") }, MeetingIcon)), "meeting: launcher");
         ctx3.effect(() => ctx3.slots.inject("main", () => ctx3.slots.register({ name: "main", key: PANEL }, () => null)), "meeting: navigation");
-        ctx3.effect(() => ctx3.slots.inject("shell.overlay", () => ctx3.slots.register({ name: "shell.overlay", id: "meeting-shell", locale: NS2, children: { "meeting.shell.body": { kind: "single", scope: "session" } }, inject: () => ({ acquire, create, removeMeeting, listRemoved, leave: () => ctx3.layout.selectPanel(null) }) }, Shell)), "meeting: shell");
-        ctx3.effect(() => ctx3.slots.inject("meeting.shell.body", () => ctx3.slots.register({ name: "meeting.shell.body", locale: NS2, children: { "meeting.shell.controls": { kind: "single", scope: "session" }, "meeting.shell.note": { kind: "single", scope: "session" } }, inject: (id) => {
+        ctx3.effect(() => ctx3.slots.inject("shell.overlay", () => ctx3.slots.register({ name: "shell.overlay", id: "meeting-shell", locale: NS2, children: { "meeting.shell.body": { kind: "single", scope: "session" }, "meeting.shell.controls": { kind: "single", scope: "session" } }, inject: () => ({ acquire, create, removeMeeting, listRemoved, vocabulary: ctx3.meetings, loadSpeechEnvironment, loadUsage, credentials, meetingCopy: ctx3.locale.bind("meeting"), leave: () => ctx3.layout.selectPanel(null) }) }, Shell)), "meeting: shell");
+        ctx3.effect(() => ctx3.slots.inject("meeting.shell.body", () => ctx3.slots.register({ name: "meeting.shell.body", locale: NS2, inject: (id) => {
           const binding = ctx3.sessions.binding(id);
           const target = ctx3.uiConversation.binding(binding).target("meeting");
           const transcript = { getSnapshot: () => target.getSnapshot() ?? EMPTY_MEETING_SNAPSHOT, subscribe: (listener) => target.subscribe(listener) };
           const assistant = ctx3.meetings.assistant(id);
+          const meetingView = ctx3.meetings.view(id);
+          const recordings = {
+            list: () => meetingView.recordings(),
+            url: (meetingId) => `${meetingView.recordingUrl(meetingId)}&disposition=inline`,
+            downloadUrl: (meetingId) => meetingView.recordingUrl(meetingId)
+          };
           let prior = assistant.state.getSnapshot().answers;
           let records = prior.map((answer) => ({ ...answer, kind: "suggestion", mode: "instant" }));
           const assistantRecords = { subscribe: (listener) => assistant.state.subscribe(listener), getSnapshot: () => {
@@ -18056,8 +19281,11 @@ async function apply3(ctx) {
             }
             return records;
           } };
-          return { hooks: { transcript, meetingState: ctx3.meetings.view(id).state, assistant: assistant.state, assistantRecords }, meetingCopy: ctx3.locale.bind("meeting"), live: { recordings: { list: () => ctx3.meetings.view(id).recordings(), url: (meetingId) => `${ctx3.meetings.view(id).recordingUrl(meetingId)}&disposition=inline` }, refine: (meetingId) => {
-            void ctx3.meetings.view(id).refine(meetingId, rememberedRefineProvider2());
+          return { hooks: { transcript, meetingState: meetingView.state, assistant: assistant.state, assistantRecords }, meetingCopy: ctx3.locale.bind("meeting"), live: { generateSummary: async (meetingId) => {
+            const result = await ctx3.remote.meeting.generateMeetingSummary(id, meetingId);
+            if (!result.ok) throw new Error(result.error.message);
+          }, recordings, refine: (meetingId, provider) => {
+            void ctx3.meetings.view(id).refine(meetingId, provider);
           }, mount: () => assistant.mount(true), setMode: (mode) => assistant.setMode(mode), testQuestion: (text) => assistant.testQuestion(text), selectModel: (selection) => assistant.selectModel(selection), loadModels: async () => {
             const result = await ctx3.remote.session.modelCatalog();
             if (!result.ok) throw new Error(result.error.message);
@@ -18067,19 +19295,8 @@ async function apply3(ctx) {
         ctx3.effect(() => ctx3.slots.inject("meeting.shell.controls", () => ctx3.slots.register({ name: "meeting.shell.controls", locale: "meeting", inject: (id) => {
           ctx3.uiConversation.binding(id).activate("meeting");
           const view = ctx3.meetings.view(id);
-          return { view, hooks: { meetingState: view.state }, browser: pageBrowser, credentials: { describe: async (ref) => {
-            const result = await ctx3.remote.credentials.describe([ref]);
-            if (!result.ok) throw new Error(result.error.message);
-            return result.value[ref];
-          }, store: async (ref, value) => {
-            const result = await ctx3.remote.credentials.set(ref, value);
-            return result.ok ? void 0 : result.error.message;
-          } } };
+          return { view, hooks: { meetingState: view.state }, browser: pageBrowser };
         } }, MeetingTab)), "meeting: controls");
-        ctx3.effect(() => ctx3.slots.inject("meeting.shell.note", () => ctx3.slots.register({ name: "meeting.shell.note", locale: NS2, inject: (id) => {
-          const view = ctx3.meetings.assistant(id);
-          return { hooks: { assistant: view.state }, mount: () => view.mount(false), save: (text) => view.save(text), refresh: () => view.refresh() };
-        } }, Note)), "meeting: notes");
         ctx3.effect(() => ctx3.slots.inject("main", () => {
           if (launchedAsMeetingApp()) ctx3.layout.selectPanel(PANEL);
           return () => {

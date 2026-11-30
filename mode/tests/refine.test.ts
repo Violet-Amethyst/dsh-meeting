@@ -4,11 +4,14 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import MeetingController from '../../packages/meeting-controller/src/index.ts'
+import { VocabularyStore } from '../../packages/meeting-controller/src/correction-runner.ts'
+import type { VocabularyTermRecord } from '../../packages/meeting-controller/src/vocabulary.ts'
 import { meetingProjection } from '../../packages/meeting-controller/src/projection.ts'
 import { meetingDefinition } from '../../packages/ui-meeting/src/client/meeting-definitions.ts'
 import { extractWindow, mixRecording, BYTES_PER_MS } from '../../packages/meeting-controller/src/recorder.ts'
 import { windowSpeakers } from '../../packages/meeting-controller/src/index.ts'
 import { segmentsByPause } from '../../packages/asr/asr/src/batch.ts'
+import { MeetingUsage } from '../../packages/meeting-controller/src/usage.ts'
 import { XaiProvider, decodeXaiBatch } from '../../packages/asr/asr-xai/src/provider.ts'
 import { AssemblyAiProvider, decodeAssemblyAiTranscript } from '../../packages/asr/asr-assemblyai/src/provider.ts'
 
@@ -118,6 +121,7 @@ function controllerFixture(provider: any, config: any = {}) {
   controller.config = { autoRefine: true, correction: { enabled: false, maxFavouredTerms: 100 }, ...config }
   controller.lifetime = new AbortController()
   controller.vocabulary = { favoured: async () => [] }
+  controller.usage = { speech: () => () => {} }
   controller.ctx = {
     asr: { list: () => provider ? [{ id: provider.id }] : [], get: (id: string) => { if (provider?.id !== id) throw new Error('not registered'); return provider } },
     sessionProjections: { stateOf: () => undefined },
@@ -125,6 +129,110 @@ function controllerFixture(provider: any, config: any = {}) {
   return { events, owner, controller }
 }
 const job = { meetingId: 'm1', path: '/tmp/m1.wav', sources: { mic: true, others: false }, preferred: 'soniox', language: 'en' }
+
+test('meeting start validates the provider language and sends automatic without a language hint', async () => {
+  const requests: { language?: string }[] = []
+  const provider = { id: 'xai', label: 'xAI', languages: ['auto', 'en', 'ja'],
+    open: async (request: { language?: string }) => {
+      requests.push(request)
+      return { write() {}, async end() {}, segments: { async *[Symbol.asyncIterator]() {} } }
+    },
+  }
+  for (const language of ['auto', 'ja']) {
+    const f = controllerFixture(provider)
+    f.controller.owner = () => f.owner
+    f.controller.reconcile = () => undefined
+    f.controller.broadcast = () => undefined
+    f.owner.agent.session.append = (type: string, data: unknown) => ({ type, data, time: 1 })
+    const begin = (language: string) => methods.start.call(f.controller, f.owner.agent,
+      { provider: 'xai', language, sources: { mic: false, others: true } }, new AbortController().signal)
+    await assert.rejects(begin('fr'), /does not support the selected meeting language/u)
+    const info = await begin(language)
+    assert.equal(info.language, language)
+  }
+  assert.equal(requests.length, 2)
+  assert.equal(Object.hasOwn(requests[0]!, 'language'), false)
+  assert.equal(requests[1]?.language, 'ja')
+})
+
+test('stopping a recording automatically requests one summary after the final correction', async () => {
+  const f = controllerFixture(undefined, {
+    maxBufferedBytes: 65536,
+    correction: { enabled: true, provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low' },
+  })
+  let state = meetingProjection.init()
+  const { session } = f.owner.agent
+  session.append = (type, data) => {
+    const event = { type, data, seq: f.events.length, time: Date.now() }
+    f.events.push(event)
+    state = meetingProjection.apply(state, event)
+  }
+  session.append('meeting/start', { meetingId: 'm1', provider: 'xai', providerLabel: 'xAI', sources: { mic: true, others: false } })
+  const raw = { speaker: 'S2', text: 'Deliver on someday.', startMs: 0, endMs: 1000 }
+  session.append('meeting/segment', { meetingId: 'm1', source: 'mic', ...raw })
+  const meeting = {
+    info: { id: 'm1', phase: 'recording', segments: 1 }, channels: [], abort: new AbortController(),
+    partials: new Map(), liveSegments: [raw], correction: {},
+  }
+  f.owner.sequence = 0
+  f.owner.followers = new Set()
+  f.controller.owner = () => f.owner
+  f.controller.ctx.sessionProjections.stateOf = () => state
+  const final = Promise.withResolvers()
+  f.controller.correctLive = () => { meeting.correction.job = final.promise.then(() => {
+    session.append('meeting/corrected', {
+      meetingId: 'm1', range: { fromMs: 0, toMs: 1001 }, segments: [{ ...raw, text: 'Deliver on Monday.' }],
+    })
+  }) }
+  const requests = []
+  f.controller.ctx.get = () => ({ stream: async function* (request) {
+    requests.push(request)
+    yield { type: 'text-delta', text: '- 周一交付' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } })
+
+  await methods.stopMeeting.call(f.controller, f.owner, meeting, 'user')
+  const summary = f.owner.summaries.get('m1')
+  assert.equal(state.meetings[0].summary.status, 'pending')
+  assert.deepEqual(requests, [])
+  const stream = methods.follow.call(f.controller, f.owner.agent, new AbortController().signal)[Symbol.asyncIterator]()
+  await stream.next()
+  await stream.return?.()
+  assert.equal(state.meetings[0].summary.status, 'pending')
+  final.resolve()
+  await summary
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].messages[0].content[0].text, /Deliver on Monday/)
+  assert.deepEqual(state.meetings[0].summary, { status: 'complete', text: '- 周一交付' })
+})
+
+test('reopening a finished meeting settles an interrupted summary without starting a new model call', async () => {
+  const { controller, owner, events } = controllerFixture(undefined, { maxBufferedBytes: 65536 })
+  controller.owner = () => owner
+  owner.followers = new Set()
+  owner.sequence = 0
+  let state = meetingProjection.init()
+  controller.ctx.sessionProjections.stateOf = () => state
+  owner.agent.session.append = (type, data) => {
+    const event = { type, data, seq: events.length, time: Date.now() }
+    events.push(event)
+    state = meetingProjection.apply(state, event)
+  }
+  owner.agent.session.append('meeting/start', { meetingId: 'm1', provider: 'xai', providerLabel: 'xAI' })
+  owner.agent.session.append('meeting/stop', { meetingId: 'm1', reason: 'user' })
+  owner.agent.session.append('meeting/summary', { meetingId: 'm1', summary: { status: 'pending' } })
+
+  for (let viewer = 0; viewer < 2; viewer += 1) {
+    const stream = methods.follow.call(controller, owner.agent, new AbortController().signal)[Symbol.asyncIterator]()
+    await stream.next()
+    await stream.return?.()
+  }
+  assert.deepEqual(state.meetings[0]?.summary, {
+    status: 'failed', error: 'Summary generation was interrupted', interrupted: true,
+  })
+  assert.equal(events.filter(event => event.type === 'meeting/summary').length, 2)
+  assert.equal(owner.summaries, undefined)
+})
 
 test('a finished recording is re-transcribed and logged with speakers numbered by first appearance', async () => {
   const requests: any[] = []
@@ -145,6 +253,42 @@ test('a finished recording is re-transcribed and logged with speakers numbered b
   assert.equal(f.events[1]?.data.source, 'mic')
   assert.equal(f.events[1]?.data.provider, 'xai')
   assert.equal(f.owner.refining, undefined)
+})
+
+test('re-transcribing recordings from different Sessions uses the current shared vocabulary', async () => {
+  const records = new Map<string, VocabularyTermRecord>()
+  const table = {
+    get: (key: string) => records.get(key),
+    entries: () => records.entries(),
+    async put(key: string, record: VocabularyTermRecord) { await Promise.resolve(); records.set(key, record) },
+    async delete(key: string) { return records.delete(key) },
+  }
+  const requests: string[][] = []
+  const provider = { id: 'xai', label: 'xAI Grok', transcribeFile: async ({ vocabulary }) => {
+    requests.push(vocabulary)
+    return [{ text: 'We use these terms.', startMs: 0, endMs: 100, final: true }]
+  } }
+  const f = controllerFixture(provider)
+  const other = controllerFixture(provider).owner
+  other.agent.id = 'session-2'
+  const storageDomain = { open: async () => ({ table: () => table }) }
+  f.controller.vocabulary = new VocabularyStore({get: () => storageDomain} as any, {confirmAfterMeetings: 2, confirmHighCertainty: false})
+
+  await Promise.all([
+    f.controller.vocabulary.learn([{ term: 'Feature Store', heardAs: ['feature story'] }], 'm1'),
+    f.controller.vocabulary.learn([{ term: 'Feature Store' }], 'm2'),
+  ])
+  await f.controller.vocabulary.learn([{ term: 'Data Mart' }], 'm1')
+  await methods.saveVocabularyTerm.call(f.controller, { term: 'dbt', status: 'confirmed' })
+  methods.beginRefine.call(f.controller, f.owner, job)
+  await f.owner.refining
+  assert.deepEqual(requests[0], ['dbt', 'Feature Store'])
+
+  await methods.deleteVocabularyTerm.call(f.controller, 'dbt')
+  await methods.saveVocabularyTerm.call(f.controller, { term: '特征工程', status: 'confirmed' })
+  methods.beginRefine.call(f.controller, other, { ...job, meetingId: 'm2' })
+  await other.refining
+  assert.deepEqual(requests[1], ['特征工程', 'Feature Store'])
 })
 
 test('a failed or empty re-transcription is logged and never replaces the live transcript', async () => {
@@ -170,6 +314,7 @@ test('the meeting provider is used when it supports files, otherwise any provide
   assert.equal(methods.refineProviderFor.call(configured.controller, 'xai').id, 'assemblyai')
   const missing = controllerFixture({ id: 'xai', label: 'x', transcribeFile: async () => [] }, { refineProvider: 'gone' })
   assert.equal(methods.refineProviderFor.call(missing.controller, 'also-gone').id, 'xai')
+  assert.throws(() => methods.refineProviderFor.call(missing.controller, 'xai', 'xai', 'ja'), /cannot calibrate a recording in "ja"/u)
 })
 
 test('refining on request needs a stopped meeting with a saved recording and one job at a time', async () => {
@@ -287,16 +432,23 @@ test('a live window sends the audio since the last window, offsets the result, a
       ]
     } }
     const f = controllerFixture(provider, { liveRefineTailMs: 15_000, liveRefineOverlapMs: 5000 })
+    f.controller.usage = new MeetingUsage(dir, error => { throw error })
     f.controller.ctx.sessionProjections = { stateOf: () => ({ meetings: [{ meetingId: 'm1', segments: [{ speaker: 'S2', startMs: 20_000, endMs: 24_000 }] }] }) }
     const meeting: any = {
       info: { id: 'm1', phase: 'recording', provider: 'xai', sources: { mic: true, others: false } }, abort: new AbortController(),
       recorder: { dir, meetingId: 'm1' }, refinedUntilMs: 20_000,
     }
+    methods.refineWindow.call(f.controller, f.owner, { ...meeting, refineProvider: null })
+    assert.deepEqual(requests, [])
     methods.refineWindow.call(f.controller, f.owner, meeting)
     assert.ok(meeting.windowJob)
     methods.refineWindow.call(f.controller, f.owner, meeting)
     await meeting.windowJob
     assert.equal(requests.length, 1)
+    const usage = await f.controller.usage.report(f.owner.agent.id)
+    assert.equal(usage.breakdown[0]?.kind, 'refine')
+    assert.equal(usage.current?.audioMs, 45_000)
+    assert.equal(usage.current?.usd, 0.00125)
     assert.equal(meeting.refinedUntilMs, 45_000)
     assert.deepEqual(f.events.map(e => e.type), ['meeting/refined'])
     assert.deepEqual(f.events[0]?.data.range, { fromMs: 20_000, toMs: 45_000 })

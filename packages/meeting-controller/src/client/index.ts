@@ -2,7 +2,9 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-gateway/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
+import type { MeetingVocabularySaveRequest, MeetingVocabularyTerm } from '../types.ts'
 import { MeetingView } from './model.ts'
 import { AssistantView } from './assistant.ts'
 
@@ -21,6 +23,13 @@ declare module '@deepseek-ai/cordis' {
 const MAX_UPLINK_BUFFERED_BYTES = 32_000
 /** Delay before reopening an uplink the Host dropped while the meeting still records. */
 const UPLINK_RETRY_MS = 1_000
+
+/** The Host vocabulary shared by all meetings, including when no Session is open. */
+type VocabularyRemote = {
+  listVocabulary(): Promise<RemoteResult<readonly MeetingVocabularyTerm[]>>
+  saveVocabularyTerm(request: MeetingVocabularySaveRequest): Promise<RemoteResult<void>>
+  deleteVocabularyTerm(term: string): Promise<RemoteResult<void>>
+}
 
 /** Session lookup for meeting views and their disposal with the plugin. */
 export class ClientMeetings extends Service {
@@ -91,6 +100,29 @@ export class ClientMeetings extends Service {
     const result = await (this.remote as typeof this.remote & { deletedMeetings(): Promise<{ ok: true; value: string[] } | { ok: false; error: Error }> }).deletedMeetings()
     if (!result.ok) throw result.error
     return result.value
+  }
+
+  /** @returns the shared vocabulary, newest change first. */
+  async listVocabulary(): Promise<readonly MeetingVocabularyTerm[]> {
+    const result = await this.vocabularyRemote().listVocabulary()
+    if (!result.ok) throw result.error
+    return result.value
+  }
+
+  /** @param request - spelling, misrecognitions and status. */
+  async saveVocabularyTerm(request: MeetingVocabularySaveRequest): Promise<void> {
+    const result = await this.vocabularyRemote().saveVocabularyTerm(request)
+    if (!result.ok) throw result.error
+  }
+
+  /** @param term - spelling of the stored term to remove. */
+  async deleteVocabularyTerm(term: string): Promise<void> {
+    const result = await this.vocabularyRemote().deleteVocabularyTerm(term)
+    if (!result.ok) throw result.error
+  }
+
+  private vocabularyRemote(): VocabularyRemote {
+    return this.remote as typeof this.remote & VocabularyRemote
   }
 
   /**

@@ -21,6 +21,27 @@ export const MAIN_MIN_WIDTH = 360
 
 const storageKey = (name: string): string => `dsh-meeting:panel:${name}`
 
+export const SPLIT_MIN = 25
+export const SPLIT_MAX = 75
+export const SPLIT_DEFAULT = 50
+const splitKey = 'dsh-meeting:split-height'
+
+export function clampSplitHeight(percent: number): number {
+  return Number.isFinite(percent) ? Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(percent))) : SPLIT_DEFAULT
+}
+
+export function readSplitHeight(): number {
+  try {
+    const stored = globalThis.localStorage?.getItem(splitKey)
+    return stored ? clampSplitHeight(Number(stored)) : SPLIT_DEFAULT
+  } catch { return SPLIT_DEFAULT }
+}
+
+export function writeSplitHeight(percent: number): void {
+  try { globalThis.localStorage?.setItem(splitKey, String(percent)) }
+  catch { /* The layout still applies to this page. */ }
+}
+
 /**
  * Keep a dragged width inside its limits without squeezing the transcript below {@link MAIN_MIN_WIDTH}.
  * @param width - requested width in pixels.

@@ -1,13 +1,17 @@
 /**
  * Mic-channel speaker verification: retains a short rolling window of raw
  * mic PCM16 so a just-finalized segment's audio can be sliced out and
- * checked against the enrolled voice. Used only when there is no clean,
- * separately captured "everyone else" channel to trust the mic as `me`
- * outright — see `MeetingStartRequest.headphonesDetected`.
+ * checked against the user's reference samples.
  * @module @deepseek-ai/dsh-api-meeting-controller/src/mic-verification
  */
 
 import type { VoiceEmbedding, VoiceprintProvider } from '@deepseek-ai/dsh-voiceprint'
+import type { VoiceprintSample } from './types.ts'
+
+export type MicVoiceProfiles = Partial<Record<VoiceprintSample, {
+  readonly provider: VoiceprintProvider
+  readonly embedding: VoiceEmbedding
+}>>
 
 /** One retained frame of mic audio, timestamped relative to the channel's first byte. */
 interface MicAudioFrame {
@@ -21,21 +25,21 @@ const BYTES_PER_MS = 32
 
 /**
  * Live mic-verification state for one recording meeting: a rolling audio
- * buffer plus the enrolled profile to check finalized segments against.
+ * buffer plus the reference profiles to check finalized segments against.
  */
 export class MicVerification {
   private readonly frames: MicAudioFrame[] = []
   private bytesWritten = 0
 
   /**
-   * @param provider - the voiceprint provider that produced `profile`.
-   * @param profile - the enrolled embedding to match candidate clips against.
+   * @param profiles - available samples, each with the provider that enrolled it.
    * @param retentionMs - how much trailing audio to keep, bounding memory use for a long-running meeting.
+   * @param language - meeting language used to order samples for mixed or unclassified text.
    */
   constructor(
-    private readonly provider: VoiceprintProvider,
-    private readonly profile: VoiceEmbedding,
+    private readonly profiles: Readonly<MicVoiceProfiles>,
     private readonly retentionMs: number,
+    private readonly language: string,
   ) {}
 
   /**
@@ -57,15 +61,29 @@ export class MicVerification {
    * Decide whether a finalized segment's time range is the enrolled speaker.
    * @param startMs - segment start, milliseconds since the mic channel began.
    * @param endMs - segment end, milliseconds since the mic channel began.
+   * @param text - final transcription, used to choose reference samples only.
    * @returns `'me'` when the sliced audio matches the enrolled voice, `'other'` when it does not — including
    * when the range fell outside the retention window, so an unverifiable segment is never silently attributed
    * to the enrolled user.
    */
-  async speakerFor(startMs: number, endMs: number): Promise<string> {
+  async speakerFor(startMs: number, endMs: number, text: string): Promise<string> {
     const bytes = this.slice(startMs, endMs)
     if (bytes.byteLength === 0) return 'other'
-    const { isMatch } = await this.provider.match(this.profile, { pcm16: bytes, sampleRate: 16000 })
-    return isMatch ? 'me' : 'other'
+    const han = /\p{Script=Han}/u.test(text)
+    const latin = /\p{Script=Latin}/u.test(text)
+    const singleLanguage = han !== latin && (this.language === 'zh' || this.language === 'en')
+    const language = han && !latin ? 'zh' : latin && !han ? 'en' : this.language === 'zh' ? 'zh' : 'en'
+    const primary = this.profiles[language]
+    const secondary = this.profiles[language === 'zh' ? 'en' : 'zh']
+    // Keep one threshold check for a clear language. A mixed turn may match either modern sample.
+    const candidates = singleLanguage ? [primary ?? this.profiles.legacy ?? secondary]
+      : [primary ?? secondary ?? this.profiles.legacy, primary === undefined ? undefined : secondary]
+    for (const profile of candidates) {
+      if (profile === undefined) continue
+      const { isMatch } = await profile.provider.match(profile.embedding, { pcm16: bytes, sampleRate: 16000 })
+      if (isMatch) return 'me'
+    }
+    return 'other'
   }
 
   private slice(startMs: number, endMs: number): Uint8Array {

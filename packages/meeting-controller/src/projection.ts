@@ -18,6 +18,11 @@ const recordSchema = zod.object({
   stopReason: zod.enum(['user', 'error', 'session-closed']).optional(),
   refinedUntilMs: zod.number().optional(),
   refinedBy: zod.string().optional(),
+  summary: zod.discriminatedUnion('status', [
+    zod.object({ status: zod.literal('pending') }),
+    zod.object({ status: zod.literal('complete'), text: zod.string() }),
+    zod.object({ status: zod.literal('failed'), error: zod.string(), interrupted: zod.literal(true).optional() }),
+  ]).optional(),
   segments: zod.array(segmentSchema),
 })
 
@@ -54,7 +59,7 @@ export const meetingProjection: Omit<ProjectionDefinition<'meeting', MeetingProj
   wire: NonNullable<ProjectionDefinition<'meeting', MeetingProjectionState>['wire']>
 } = {
   key: 'meeting',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: meetingStateSchema,
   init: () => EMPTY,
   apply: (state, incoming) => {
@@ -107,6 +112,10 @@ export const meetingProjection: Omit<ProjectionDefinition<'meeting', MeetingProj
       }
       case 'meeting/stop':
         return update(state, event.data.meetingId, meeting => ({ ...meeting, stoppedAt: event.time, stopReason: event.data.reason }))
+      case 'meeting/summary':
+        return update(state, event.data.meetingId, meeting => ({ ...meeting, summary: event.data.summary }))
+      case 'meeting/deleted':
+        return { meetings: state.meetings.filter(meeting => meeting.meetingId !== event.data.meetingId) }
       default:
         return state
     }

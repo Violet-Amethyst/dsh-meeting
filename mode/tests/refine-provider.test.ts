@@ -2,7 +2,7 @@ import test from 'node:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { refineProviderFor } from '../../packages/ui-meeting/src/client/provider-choice.ts'
+import { configuredSpeechProvider } from '../../packages/ui-meeting/src/client/provider-choice.ts'
 import { XaiProvider } from '../../packages/asr/asr-xai/src/provider.ts'
 import assert from 'node:assert/strict'
 import { assemblyAiModelName } from '../../packages/asr/asr-assemblyai/src/provider.ts'
@@ -24,6 +24,7 @@ test('both faces carry the chosen re-transcription provider', () => {
     const start = items.find((item: any) => item.method === 'start').parameters[1].codec.create()
     const request = { provider: 'assemblyai', language: 'en', sources: { mic: true, others: false }, refineProvider: 'xai' }
     assert.equal(start.parse(request).refineProvider, 'xai')
+    assert.equal(start.parse({ ...request, refineProvider: null }).refineProvider, null)
     const environment = items.find((item: any) => item.method === 'environment').result.create()
     const parsed = environment.parse({
       providers: [{ id: 'assemblyai', label: 'AssemblyAI Universal-3.6 Pro Realtime', fileLabel: 'AssemblyAI Universal-3.6 Pro', credentialRef: 'ASSEMBLYAI_API_KEY' }],
@@ -34,10 +35,10 @@ test('both faces carry the chosen re-transcription provider', () => {
   }
 })
 
-test('choosing a recognition vendor brings its re-transcription, unless it has none', () => {
-  assert.equal(refineProviderFor('xai', ['assemblyai', 'xai'], 'assemblyai'), 'xai')
-  assert.equal(refineProviderFor('assemblyai', ['assemblyai', 'xai'], 'xai'), 'assemblyai')
-  assert.equal(refineProviderFor('streaming-only', ['assemblyai', 'xai'], 'xai'), 'xai')
+test('saved and default choices only apply to configured providers', () => {
+  assert.equal(configuredSpeechProvider([], ['xai', 'assemblyai']), '')
+  assert.equal(configuredSpeechProvider([{id:'assemblyai'}], ['xai', undefined]), 'assemblyai')
+  assert.equal(configuredSpeechProvider([{id:'xai'},{id:'assemblyai'}], ['assemblyai', 'xai']), 'assemblyai')
 })
 
 test('xAI receives the vocabulary as repeated key terms, before the file on a whole-file request', async () => {

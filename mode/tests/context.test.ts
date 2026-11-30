@@ -20,6 +20,19 @@ test('host and client faces both expose the real typed test and preference field
   }
 })
 
+test('host and client faces preserve explicit sample languages and legacy voice requests', () => {
+  for (const items of [remoteFace.descriptors, hostFace.invocations]) {
+    const enroll = items.find((item: any) => item.method === 'enrollVoice')
+    const status = items.find((item: any) => item.method === 'voiceprintStatus')
+    const codec = enroll.parameters[0].codec.create()
+    const request = { providerId: 'camplusplus', clip: 'AAE=' }
+    assert.deepEqual(codec.parse(request), request)
+    assert.equal(codec.parse({ ...request, language: 'zh' }).language, 'zh')
+    assert.equal(codec.safeParse({ ...request, language: 'legacy' }).success, false)
+    assert.deepEqual(status.result.create().parse({ zh: true, en: false, legacy: false }), { zh: true, en: false, legacy: false })
+  }
+})
+
 const projection = assistantProjection(40000, 10)
 function fixture() {
   let state: any = projection.init()

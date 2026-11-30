@@ -1,6 +1,23 @@
 /** Shared read-only access to meeting facts; this layer owns no transcript state. */
-import type { MeetingSnapshot, MeetingTranscriptSegment } from './meeting-contract.ts'
+import { canMergeSpeechTurn, DEFAULT_SPEECH_MERGE_GAP_MS, joinSpeechText } from '../../../meeting-controller/src/speech-turns.ts'
+import type { MeetingSnapshot, MeetingTranscriptSegment, TranscriptGroup } from './meeting-contract.ts'
 import type { AssistantRecords, AssistantTimelineItem, MeetingTurnItem } from './assist-contract.ts'
+
+const displayBounds = { mergeGapMs: DEFAULT_SPEECH_MERGE_GAP_MS, maxTurnMs: 60_000, maxTurnChars: 1600 }
+
+function startGroup(segment: MeetingTranscriptSegment): TranscriptGroup {
+  return { segments: [segment], endMs: segment.endMs, text: segment.text }
+}
+
+function extendGroup(group: TranscriptGroup, segment: MeetingTranscriptSegment): TranscriptGroup | undefined {
+  const first = group.segments[0]
+  if (!canMergeSpeechTurn({ ...first, endMs: group.endMs, text: group.text }, segment, displayBounds)) return undefined
+  return {
+    segments: [...group.segments, segment],
+    endMs: Math.max(group.endMs, segment.endMs),
+    text: joinSpeechText(group.text, segment.text),
+  }
+}
 
 /**
  * Sort borrowed facts without mutating the transcript.
@@ -14,13 +31,13 @@ export function orderedMeetingSegments(segments: readonly MeetingTranscriptSegme
 /**
  * Borrow final segments for display in timestamp order, across recorded meetings.
  * @param snapshot - the same authoritative projection read by MeetingView.
- * @returns display references, not copied segment records or assembled conversational turns.
+ * @returns display references before grouping and interleaving.
  */
-export function meetingTurnItems(snapshot: MeetingSnapshot): MeetingTurnItem[] {
+function meetingTurnItems(snapshot: MeetingSnapshot): MeetingTurnItem[] {
   return snapshot.meetings.flatMap(meeting => orderedMeetingSegments(meeting.segments).map(segment => ({
     kind: 'human' as const, id: `${meeting.meetingId}:${segment.seq}` as const,
-    meetingId: meeting.meetingId, createdAt: meeting.startedAt + segment.startMs, segment,
-  }))).sort((left, right) => left.createdAt - right.createdAt || left.segment.seq - right.segment.seq)
+    meetingId: meeting.meetingId, createdAt: meeting.startedAt + segment.startMs, group: startGroup(segment),
+  }))).sort((left, right) => left.createdAt - right.createdAt || left.group.segments[0].seq - right.group.segments[0].seq)
 }
 
 /**
@@ -31,12 +48,22 @@ export function meetingTurnItems(snapshot: MeetingSnapshot): MeetingTurnItem[] {
  */
 export function assistTimeline(snapshot: MeetingSnapshot, records: AssistantRecords): AssistantTimelineItem[] {
   const meetingIds = new Set(snapshot.meetings.map(meeting => meeting.meetingId))
-  return [...meetingTurnItems(snapshot), ...records.filter(record => meetingIds.has(record.meetingId))]
+  const ordered = [...meetingTurnItems(snapshot), ...records.filter(record => meetingIds.has(record.meetingId))]
     .sort((left, right) => left.createdAt - right.createdAt)
+  const timeline: AssistantTimelineItem[] = []
+  for (const item of ordered) {
+    const prior = timeline.at(-1)
+    if (item.kind === 'human' && prior?.kind === 'human' && prior.meetingId === item.meetingId) {
+      const group = extendGroup(prior.group, item.group.segments[0])
+      if (group) {
+        timeline[timeline.length - 1] = { ...prior, group }
+        continue
+      }
+    }
+    timeline.push(item)
+  }
+  return timeline
 }
-
-/** Consecutive segments of one speaker separated by at most this gap render as one row. */
-const MERGE_GAP_MS = 2_000
 
 /** One provider segment inside a row: the unit a listener plays and checks. */
 export interface TranscriptPart {
@@ -62,19 +89,21 @@ export interface TranscriptRow {
  * @returns rows, merging runs of one speaker whose segments follow each other closely.
  */
 export function transcriptRows(segments: readonly MeetingTranscriptSegment[]): TranscriptRow[] {
-  const rows: TranscriptRow[] = []
-  let source: string | undefined
+  const groups: TranscriptGroup[] = []
   for (const segment of orderedMeetingSegments(segments)) {
-    const part = { key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text }
-    const last = rows.at(-1)
-    if (last !== undefined && last.speaker === segment.speaker && source === segment.source && segment.startMs - last.endMs <= MERGE_GAP_MS) {
-      rows[rows.length - 1] = { ...last, endMs: Math.max(last.endMs, segment.endMs), text: `${last.text} ${segment.text}`, parts: [...last.parts, part] }
-      continue
-    }
-    rows.push({ key: part.key, speaker: segment.speaker, startMs: segment.startMs, endMs: segment.endMs, text: segment.text, parts: [part] })
-    source = segment.source
+    const prior = groups.at(-1)
+    const extended = prior && extendGroup(prior, segment)
+    if (extended) groups[groups.length - 1] = extended
+    else groups.push(startGroup(segment))
   }
-  return rows
+  return groups.map(({ segments, endMs, text }) => {
+    const first = segments[0]
+    return { key: String(first.seq), speaker: first.speaker, startMs: first.startMs, endMs, text, parts: segments.map(transcriptPart) }
+  })
+}
+
+function transcriptPart(segment: MeetingTranscriptSegment): TranscriptPart {
+  return { key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text }
 }
 
 /**
@@ -82,7 +111,7 @@ export function transcriptRows(segments: readonly MeetingTranscriptSegment[]): T
  * @returns every playable sentence of the meeting, ordered by start time.
  */
 export function playbackTimeline(segments: readonly MeetingTranscriptSegment[]): TranscriptPart[] {
-  return orderedMeetingSegments(segments).map(segment => ({ key: String(segment.seq), startMs: segment.startMs, endMs: segment.endMs, text: segment.text })).sort((a, b) => a.startMs - b.startMs)
+  return orderedMeetingSegments(segments).map(transcriptPart)
 }
 
 /**

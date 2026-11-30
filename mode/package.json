@@ -3,6 +3,7 @@
   "version": "0.8.0",
   "description": "Meeting mode for DeepSeek Harness: live transcription, DeepSeek correction with a learned vocabulary, and in-meeting answers.",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "main": "./lib/host.js",
   "exports": {
@@ -16,6 +17,7 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
+    "assets/screenshots",
     "scripts/service.mjs",
     "scripts/background-web.mjs"
   ],
@@ -52,11 +54,15 @@
     "service": "node scripts/service.mjs"
   },
   "dependencies": {},
+  "optionalDependencies": {
+    "sherpa-onnx-node": "1.13.8"
+  },
   "peerDependencies": {
     "@deepseek-ai/schemastery": ">=3.18.5 <4.0.0",
     "@deepseek-ai/dsh-llm": ">=0.2.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-brand": ">=0.2.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-home-paths": ">=0.2.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-lazy-require": ">=0.2.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-deque": ">=0.2.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-util-crypto": ">=0.2.1-rc.2 <0.3.0",
     "@deepseek-ai/dsh-credentials": ">=0.2.1-rc.2 <0.3.0",

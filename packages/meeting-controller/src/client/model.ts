@@ -4,12 +4,14 @@ import type { ClientRemote, RemoteStream } from '@deepseek-ai/dsh-api-gateway/cl
 import { RemoteError, remoteErrorOf, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-meeting-controller/remote'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MeetingEnvironment, MeetingFrame, MeetingId, MeetingInfo, MeetingPartial, MeetingRecordingInfo, MeetingRefineRequest, MeetingSource, MeetingStartRequest, MeetingVocabularySaveRequest, MeetingVocabularyTerm } from '../types.ts'
+import type { EnrollVoiceRequest, MeetingEnvironment, MeetingFrame, MeetingId, MeetingInfo, MeetingPartial, MeetingRecordingInfo, MeetingRefineRequest, MeetingSource, MeetingStartRequest, VoiceprintLanguage, VoiceprintStatus } from '../types.ts'
 import { AudioUplinkSocket, audioUplinkUrl, type AudioUplinkPhase } from './uplink.ts'
 
 /** The generated meeting namespace's browser-facing operations. */
 export type MeetingRemote = Pick<ClientRemote['meeting'],
-  'environment' | 'start' | 'stop' | 'follow' | 'enrollVoice' | 'voiceEnrolled' | 'recordings'>
+  'environment' | 'start' | 'stop' | 'follow' | 'enrollVoice' | 'voiceEnrolled' | 'recordings'> & {
+    voiceprintStatus?(): Promise<RemoteResult<VoiceprintStatus>>
+  }
 
 /** Download route the Host registers for saved recordings; spelled here so the client bundle carries no Host import. */
 export const MEETING_RECORDING_PATH = '/api/meeting.recording'
@@ -114,10 +116,12 @@ export class MeetingView {
    * status is owned by the panel that reads it.
    * @param providerId - registered voiceprint provider id, from `MeetingEnvironment.voiceprintProviderId`.
    * @param clip - reference clip, mono 16 kHz signed 16-bit little-endian PCM, base64-encoded.
+   * @param language - target reference slot. Omission retains the legacy shared-reference behavior.
    * @throws when the Host rejects the enrollment (no voiceprint seam, unregistered provider, or a transport failure).
    */
-  async enrollVoice(providerId: string, clip: string): Promise<void> {
-    valueOf(await this.remote.enrollVoice({ providerId, clip }))
+  async enrollVoice(providerId: string, clip: string, language?: VoiceprintLanguage): Promise<void> {
+    const request: EnrollVoiceRequest = { providerId, clip, ...language === undefined ? {} : { language } }
+    valueOf(await this.remote.enrollVoice(request))
   }
 
   /**
@@ -128,40 +132,20 @@ export class MeetingView {
     return valueOf(await this.remote.voiceEnrolled())
   }
 
+  /** Read the saved reference slots, keeping compatibility with the older boolean API. */
+  async voiceprintStatus(): Promise<VoiceprintStatus> {
+    if (this.remote.voiceprintStatus === undefined) {
+      return { legacy: await this.voiceEnrolled(), zh: false, en: false }
+    }
+    return valueOf(await this.remote.voiceprintStatus())
+  }
+
   /**
    * @returns this Session's saved recordings, oldest first; the caller owns any list it renders.
    * @throws on a transport failure.
    */
   async recordings(): Promise<MeetingRecordingInfo[]> {
     return valueOf(await this.remote.recordings(this.sessionId))
-  }
-
-  /** @returns the meeting vocabulary, newest change first; rejects on a transport or storage failure. */
-  async vocabulary(): Promise<MeetingVocabularyTerm[]> {
-    return valueOf(await this.vocabularyRemote().listVocabulary())
-  }
-
-  /** @param request - spelling, misrecognitions and status. @returns after the term is stored; rejects on failure. */
-  async saveVocabularyTerm(request: MeetingVocabularySaveRequest): Promise<void> {
-    valueOf(await this.vocabularyRemote().saveVocabularyTerm(request))
-  }
-
-  /** @param term - any spelling of a stored term. @returns after it is removed; rejects on failure. */
-  async deleteVocabularyTerm(term: string): Promise<void> {
-    valueOf(await this.vocabularyRemote().deleteVocabularyTerm(term))
-  }
-
-  /** The vocabulary methods the plugin adds to the generated face. */
-  private vocabularyRemote(): typeof this.remote & {
-    listVocabulary(): Promise<RemoteResult<MeetingVocabularyTerm[]>>
-    saveVocabularyTerm(request: MeetingVocabularySaveRequest): Promise<RemoteResult<void>>
-    deleteVocabularyTerm(term: string): Promise<RemoteResult<void>>
-  } {
-    return this.remote as typeof this.remote & {
-      listVocabulary(): Promise<RemoteResult<MeetingVocabularyTerm[]>>
-      saveVocabularyTerm(request: MeetingVocabularySaveRequest): Promise<RemoteResult<void>>
-      deleteVocabularyTerm(term: string): Promise<RemoteResult<void>>
-    }
   }
 
   /**

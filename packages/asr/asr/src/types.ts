@@ -20,7 +20,7 @@ export interface AsrAudioFormat {
 
 /** What a consumer asks a provider to transcribe. */
 export interface AsrOpenRequest {
-  /** BCP-47 primary language hint (`en`, `zh`); omission lets the provider detect it. */
+  /** Language hint accepted by the provider; omission requests automatic detection. */
   readonly language?: string
   /** Whether the provider labels speakers; a provider without diarization emits segments with no `speaker`. */
   readonly diarize: boolean
@@ -34,7 +34,7 @@ export interface AsrOpenRequest {
 export interface AsrFileRequest {
   /** Absolute path of a 16 kHz mono PCM16 WAV file. */
   readonly path: string
-  /** BCP-47 primary language hint (`en`, `zh`); omission lets the provider detect it. */
+  /** Language hint accepted by the provider; omission requests automatic detection. */
   readonly language?: string
   /** Whether the provider labels speakers. */
   readonly diarize: boolean
@@ -94,6 +94,10 @@ export interface AsrProvider {
   readonly fileLabel?: string
   /** Environment-variable name of the API key this provider resolves, so a picker can offer to store it. */
   readonly credentialRef: string
+  /** Explicit live language choices; `auto` is supported only when listed. */
+  readonly languages?: readonly string[]
+  /** Accepted choices for file transcription, independently of the live model. */
+  readonly fileLanguages?: readonly string[]
   /**
    * Open one transcription stream.
    * @param request - language, diarization, and cancellation.
@@ -122,4 +126,6 @@ export interface AsrProviderInfo {
   readonly fileLabel?: string
   /** Environment-variable name of the provider's API key. */
   readonly credentialRef: string
+  readonly languages?: readonly string[]
+  readonly fileLanguages?: readonly string[]
 }

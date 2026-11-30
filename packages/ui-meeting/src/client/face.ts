@@ -3,6 +3,7 @@ import type { MeetingView, MeetingViewState } from '@deepseek-ai/dsh-api-meeting
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CaptureBrowser } from './audio-capture.ts'
 import type { MeetingSnapshot } from './meeting-contract.ts'
+import type { OpenSpeechSetup, SpeechServices } from './speech-services.ts'
 
 /** What the credentials domain reports for one reference. */
 export interface CredentialState {
@@ -24,7 +25,8 @@ export interface MeetingTabInjected {
   readonly hooks: { readonly meetingState: HostObservable<MeetingViewState> }
   /** Resolve the page's media services; throws `CaptureError('unavailable')` outside a capable page. */
   readonly browser: () => CaptureBrowser
-  readonly credentials: MeetingCredentials
+  readonly speechServices: SpeechServices
+  readonly openSpeechSetup: OpenSpeechSetup
 }
 
 /** The durable transcript target and the live meeting state for the transcript view. */

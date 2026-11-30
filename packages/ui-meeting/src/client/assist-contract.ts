@@ -1,6 +1,6 @@
 /** Presentation records for private assistance; none are meeting transcript events. */
 import type { MeetingId } from '@deepseek-ai/dsh-api-meeting-controller/types'
-import type { MeetingTranscriptSegment } from './meeting-contract.ts'
+import type { TranscriptGroup } from './meeting-contract.ts'
 
 /** Observation updates background; instant mode tracks questions against frozen background. */
 export type AssistMode = 'instant' | 'observe'
@@ -8,13 +8,13 @@ export type AssistMode = 'instant' | 'observe'
 /** A stable reference to the first final segment of a spoken turn. */
 export type MeetingTurnId = `${MeetingId}:${number}`
 
-/** A borrowed human segment in the shared timeline, never a second transcript store. */
+/** A displayed human turn borrowed from the shared transcript. */
 export interface MeetingTurnItem {
   readonly kind: 'human'
   readonly id: MeetingTurnId
   readonly meetingId: MeetingId
   readonly createdAt: number
-  readonly segment: MeetingTranscriptSegment
+  readonly group: TranscriptGroup
 }
 
 /** Private assistant output, stored separately from spoken meeting facts. */
@@ -32,7 +32,7 @@ interface AssistantRecord {
 export interface AssistantSuggestionItem extends AssistantRecord { readonly kind: 'suggestion' }
 /** A private synthesis of the discussion. */
 export interface AssistantObservationItem extends AssistantRecord { readonly kind: 'observation' }
-/** One ordered mixed timeline; human items retain their authoritative segment reference. */
+/** One ordered mixed timeline; human items retain their authoritative segment references. */
 export type AssistantTimelineItem = MeetingTurnItem | AssistantSuggestionItem | AssistantObservationItem
 
 /** Private assistant records supplied by the Host or a test fixture. */

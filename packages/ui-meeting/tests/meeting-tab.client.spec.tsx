@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { MeetingViewState } from '@deepseek-ai/dsh-api-meeting-controller/client'
-import type { MeetingId, MeetingRecordingInfo } from '@deepseek-ai/dsh-api-meeting-controller/types'
+import type { MeetingId, MeetingRecordingInfo, VoiceprintStatus } from '@deepseek-ai/dsh-api-meeting-controller/types'
 import { CaptureError, type CaptureBrowser } from '../src/client/audio-capture.ts'
 import { MeetingTab, type MeetingTabProps } from '../src/client/MeetingTab.tsx'
+import { SpeechSetup, SpeechServicePickers } from '../src/client/SpeechSetup.tsx'
+import { cloudSpeech } from '../../asr/asr-cloud/src/catalog.ts'
+import { useSpeechServices, type SpeechServices } from '../src/client/speech-services.ts'
 import { en } from '../src/client/locales.ts'
 
 const startCapture = vi.hoisted(() => vi.fn())
@@ -16,18 +19,17 @@ vi.mock('../src/client/audio-capture.ts', async (importOriginal) => {
   return { ...original, startCapture }
 })
 
-afterEach(() => { cleanup(); startCapture.mockReset() })
+afterEach(() => { cleanup(); startCapture.mockReset(); localStorage.clear() })
 
 const environment = {
-  providers: [{ id: 'assemblyai', label: 'AssemblyAI', credentialRef: 'ASSEMBLYAI_API_KEY' }, { id: 'xai', label: 'xAI', credentialRef: 'XAI_API_KEY' }],
+  providers: [{ id: 'assemblyai', label: 'AssemblyAI', fileLabel: 'AssemblyAI file', credentialRef: 'ASSEMBLYAI_API_KEY' }, { id: 'xai', label: 'xAI', fileLabel: 'xAI file', credentialRef: 'XAI_API_KEY' }],
   defaultProvider: 'assemblyai', defaultLanguage: 'en',
 }
 const info = { id: 'm1' as MeetingId, provider: 'assemblyai', providerLabel: 'AssemblyAI', sources: { mic: true, others: true }, phase: 'recording' as const, startedAt: 1, segments: 2 }
 
 interface MountOptions {
   browser?: () => CaptureBrowser
-  describe?: (ref: string) => Promise<{ configured: boolean; writable: boolean } | undefined>
-  voiceEnrolled?: boolean
+  voiceprintStatus?: () => Promise<VoiceprintStatus>
   enrollVoice?: () => Promise<void>
   recordings?: () => Promise<MeetingRecordingInfo[]>
 }
@@ -42,31 +44,66 @@ function mount(initial: Partial<MeetingViewState> = {}, options: MountOptions = 
     stop: vi.fn(async () => { state.set({ ...state.getSnapshot(), phase: 'stopped' }) }),
     send: vi.fn(),
     reconnect: vi.fn(),
-    voiceEnrolled: vi.fn(async () => options.voiceEnrolled ?? false),
+    voiceprintStatus: vi.fn(options.voiceprintStatus ?? (async () => ({ legacy: false, zh: false, en: false }))),
     enrollVoice: vi.fn(options.enrollVoice ?? (async () => {})),
     recordings: vi.fn(options.recordings ?? (async () => [] as MeetingRecordingInfo[])),
     recordingUrl: vi.fn((meetingId: string) => `https://dsh.local/api/meeting.recording?meetingId=${meetingId}`),
   }
-  const store = vi.fn(async () => undefined as string | undefined)
-  const credentials = { describe: options.describe ?? (async () => ({ configured: false, writable: true })), store }
   const devices = [{ kind: 'audioinput', deviceId: 'mic-1', label: 'USB mic' }] as MediaDeviceInfo[]
   const browser = options.browser ?? (() => ({
     mediaDevices: { enumerateDevices: () => Promise.resolve(devices), getUserMedia: vi.fn(), getDisplayMedia: vi.fn() },
     createContext: () => ({}) as AudioContext,
   }))
   const useMeetingState = <S,>(selector: (value: MeetingViewState) => S): S => selector(useStore(state))
-  const props = { useMeetingState, view, browser, credentials, t: makeTranslate(en) } as unknown as MeetingTabProps
-  const rendered = render(<MeetingTab {...props} />)
-  return { rendered, view, state, store, credentials }
+  const current = state.getSnapshot().environment
+  const providers = current?.providers ?? []
+  function Panel() {
+    const [recognitionId, selectRecognition] = useState(current?.defaultProvider ?? '')
+    const speechServices = { providers, recognitionId, refineId: providers[0]?.id ?? '', loading: current === undefined, failed: false,
+      states: Object.fromEntries(providers.map(provider => [provider.credentialRef, {configured:true,writable:true}])),
+      select: (_kind, id) => selectRecognition(id) } satisfies Pick<SpeechServices, 'providers' | 'recognitionId' | 'refineId' | 'loading' | 'failed' | 'states' | 'select'>
+    const props = { useMeetingState, view, browser, speechServices, openSpeechSetup: vi.fn(), t: makeTranslate(en) } as unknown as MeetingTabProps
+    return <MeetingTab {...props} />
+  }
+  return { rendered: render(<Panel />), view, state }
 }
 
 /** Minimal store subscription for the hook seat. */
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 function useStore<T>(store: { getSnapshot: () => T; subscribe: (listener: () => void) => () => void }): T {
   return useSyncExternalStore(store.subscribe, store.getSnapshot)
 }
 
 describe('MeetingTab', () => {
+  it('searches and remembers a supported language, and switches to a valid choice for another provider', async () => {
+    startCapture.mockResolvedValue({ level: createSnapshotStore(0), stop: vi.fn() })
+    const h = mount({ environment: {
+      ...environment,
+      providers: [
+        { ...environment.providers[0], languages: ['auto', 'en', 'zh', 'fr', 'ja'], fileLanguages: ['auto', 'en', 'zh', 'fr', 'ja'] },
+        { ...environment.providers[1], languages: ['auto', 'en', 'zh', 'es'], fileLanguages: ['auto', 'en', 'zh', 'es'] },
+      ],
+    } })
+    fireEvent.click(h.rendered.getByRole('button', { name: '+ ' + en.languageAdd }))
+    const search = h.rendered.getByRole('searchbox', { name: en.languageSearch })
+    fireEvent.change(search, { target: { value: 'es' } })
+    expect(h.rendered.getByText(en.languageNoMatch)).toBeTruthy()
+    fireEvent.change(search, { target: { value: 'Français' } })
+    fireEvent.click(h.rendered.getByRole('button', { name: /French/ }))
+    expect(h.rendered.getByRole('radio', { name: 'French', checked: true })).toBeTruthy()
+    expect(localStorage.getItem('dsh-meeting:added-languages')).toBe('["fr"]')
+
+    const provider = h.rendered.getByRole('combobox', { name: en.provider })
+    fireEvent.change(provider, { target: { value: 'xai' } })
+    expect(h.rendered.queryByRole('radio', { name: 'French' })).toBeNull()
+    expect(h.rendered.getByRole('radio', { name: en.language_en, checked: true })).toBeTruthy()
+    fireEvent.change(provider, { target: { value: 'assemblyai' } })
+    expect(h.rendered.getByRole('radio', { name: 'French', checked: true })).toBeTruthy()
+    fireEvent.click(h.rendered.getByRole('radio', { name: en.language_auto }))
+    fireEvent.click(h.rendered.getByRole('button', { name: en.start }))
+    await waitFor(() => { expect(h.view.start).toHaveBeenCalledWith(expect.objectContaining({ language: 'auto' })) })
+  })
+
   it('serializes simultaneous start gestures before permission settles', async () => {
     const capture = { level: createSnapshotStore(0), stop: vi.fn() }
     let grant!: (value: typeof capture) => void
@@ -76,8 +113,27 @@ describe('MeetingTab', () => {
     const button = h.rendered.getByRole('button', { name: en.start })
     act(() => { button.click(); button.click() })
     expect(startCapture).toHaveBeenCalledOnce()
+    expect(h.rendered.getByRole('button', { name: en.capturePreparing })).toBeTruthy()
     await act(async () => { grant(capture) })
     await waitFor(() => { expect(h.view.start).toHaveBeenCalledOnce() })
+  })
+
+  it('identifies desktop system audio and shows the matching macOS permission settings on failure', async () => {
+    startCapture.mockRejectedValueOnce(new CaptureError('system-audio-permission'))
+    const h = mount({}, {
+      browser: () => ({
+        mediaDevices: { enumerateDevices: async () => [], getUserMedia: vi.fn(), getDisplayMedia: vi.fn() },
+        createContext: vi.fn(),
+        nativeAudio: { version: 1, start: vi.fn() },
+      }),
+    })
+    expect(h.rendered.getByRole('option', { name: en.othersSystem })).toBeTruthy()
+    expect(h.rendered.queryByRole('option', { name: en.othersDisplay })).toBeNull()
+    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.roomMic }))
+    fireEvent.click(h.rendered.getByRole('button', { name: en.start }))
+    const message = en.captureFailed.replace('{source}', en.others).replace('{message}', en.captureSystemAudioPermission)
+    expect(await h.rendered.findByText(message)).toBeTruthy()
+    expect(h.view.start).not.toHaveBeenCalled()
   })
 
   it('serializes live device replacement, retains the old capture on refusal, and switches display sources', async () => {
@@ -165,13 +221,13 @@ describe('MeetingTab', () => {
     await waitFor(() => { expect(h.rendered.getByText('USB mic')).toBeTruthy() })
     fireEvent.change(h.rendered.getByRole('combobox', { name: en.micDevice }), { target: { value: 'mic-1' } })
     fireEvent.change(h.rendered.getByRole('combobox', { name: en.provider }), { target: { value: 'xai' } })
-    fireEvent.change(h.rendered.getByRole('combobox', { name: en.language }), { target: { value: 'zh' } })
+    fireEvent.click(h.rendered.getByRole('radio', { name: en.language_zh }))
     fireEvent.click(h.rendered.getByRole('button', { name: en.start }))
     await waitFor(() => { expect(h.view.start).toHaveBeenCalledOnce() })
     expect(startCapture).toHaveBeenCalledTimes(2)
     expect(startCapture.mock.calls[0]?.[1]).toEqual({ kind: 'microphone', deviceId: 'mic-1' })
     expect(startCapture.mock.calls[1]?.[1]).toEqual({ kind: 'display' })
-    expect(h.view.start).toHaveBeenCalledWith({ provider: 'xai', language: 'zh', sources: { mic: true, others: true }, headphonesDetected: true })
+    expect(h.view.start).toHaveBeenCalledWith({ provider: 'xai', refineProvider: 'assemblyai', language: 'zh', sources: { mic: true, others: true } })
     const onFrame = startCapture.mock.calls[0]?.[2] as (frame: ArrayBuffer) => void
     onFrame(new ArrayBuffer(4))
     expect(h.view.send).toHaveBeenCalledWith('mic', expect.any(ArrayBuffer))
@@ -188,14 +244,14 @@ describe('MeetingTab', () => {
     startCapture.mockResolvedValue(capture)
     const h = mount()
     h.view.start.mockImplementation(async () => { h.state.set({ ...h.state.getSnapshot(), phase: 'failed', issue: 'providerFailed', error: 'no key' }) })
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.mic }))
+    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.roomMic }))
     fireEvent.change(h.rendered.getByRole('combobox', { name: en.others }), { target: { value: 'device' } })
     await waitFor(() => { expect(h.rendered.getByRole('combobox', { name: en.othersDevice })).toBeTruthy() })
     fireEvent.change(h.rendered.getByRole('combobox', { name: en.othersDevice }), { target: { value: 'mic-1' } })
     fireEvent.click(h.rendered.getByRole('button', { name: en.start }))
     await waitFor(() => { expect(h.view.start).toHaveBeenCalledOnce() })
     expect(startCapture.mock.calls[0]?.[1]).toEqual({ kind: 'device', deviceId: 'mic-1' })
-    expect(h.view.start).toHaveBeenCalledWith({ provider: 'assemblyai', language: 'en', sources: { mic: false, others: true }, headphonesDetected: true })
+    expect(h.view.start).toHaveBeenCalledWith({ provider: 'assemblyai', refineProvider: 'assemblyai', language: 'en', sources: { mic: false, others: true } })
     await waitFor(() => { expect(h.rendered.getByRole('alert').textContent).toContain('no key') })
     expect(capture.stop).toHaveBeenCalled()
 
@@ -234,12 +290,12 @@ describe('MeetingTab', () => {
     await waitFor(() => { expect(h.rendered.getByRole('alert').textContent).toContain(en.captureEnded.replace('{source}', en.mic)) })
   })
 
-  it('starts without a language when automatic detection is chosen', async () => {
+  it('starts in English when no language preference is available', async () => {
     startCapture.mockResolvedValue({ level: createSnapshotStore(0), stop: vi.fn() })
     const h = mount({ environment: { providers: environment.providers, defaultProvider: environment.defaultProvider } })
     fireEvent.click(h.rendered.getByRole('checkbox', { name: en.others }))
     fireEvent.click(h.rendered.getByRole('button', { name: en.start }))
-    await waitFor(() => { expect(h.view.start).toHaveBeenCalledWith({ provider: 'assemblyai', sources: { mic: true, others: false }, headphonesDetected: true }) })
+    await waitFor(() => { expect(h.view.start).toHaveBeenCalledWith({ provider: 'assemblyai', refineProvider: 'assemblyai', language: 'en', sources: { mic: true, others: false } }) })
   })
 
   it('tolerates a device listing that fails', async () => {
@@ -289,73 +345,118 @@ describe('MeetingTab', () => {
     cleanup()
     const loading = mount({ environment: undefined })
     expect((loading.rendered.getByRole('button', { name: en.start }) as HTMLButtonElement).disabled).toBe(true)
-    expect(loading.rendered.queryByText(en.keys)).toBeNull()
+    expect(loading.rendered.getByRole('combobox', { name: en.provider })).toHaveProperty('disabled', true)
   })
 
-  it('describes provider keys, stores a pasted key, and reports a refused write', async () => {
-    const describe = vi.fn(async (ref: string) => (ref === 'XAI_API_KEY' ? { configured: true, writable: false } : { configured: false, writable: true }))
-    const h = mount({}, { describe })
-    await waitFor(() => { expect(h.rendered.getByText(en.keyConfigured)).toBeTruthy() })
-    const input = h.rendered.getByPlaceholderText(en.keyPlaceholder.replace('{ref}', 'ASSEMBLYAI_API_KEY'))
-    fireEvent.change(input, { target: { value: ' sk-1 ' } })
-    fireEvent.click(h.rendered.getAllByRole('button', { name: en.keySave })[0] as HTMLElement)
-    await waitFor(() => { expect(h.store).toHaveBeenCalledWith('ASSEMBLYAI_API_KEY', 'sk-1') })
-    await waitFor(() => { expect(h.rendered.getByText(en.keySaved)).toBeTruthy() })
-    expect((input as HTMLInputElement).value).toBe('')
-    h.store.mockResolvedValueOnce('refused')
-    fireEvent.change(input, { target: { value: 'sk-2' } })
-    fireEvent.click(h.rendered.getAllByRole('button', { name: en.keySave })[0] as HTMLElement)
-    await waitFor(() => { expect(h.rendered.getByText(en.keyFailed.replace('{message}', 'refused'))).toBeTruthy() })
-    expect((h.rendered.getByPlaceholderText(en.keyPlaceholder.replace('{ref}', 'XAI_API_KEY')) as HTMLInputElement).disabled).toBe(true)
-    cleanup()
-    const empty = mount({ environment: { providers: [], defaultProvider: '' } })
-    expect(empty.rendered.queryByText(en.keys)).toBeNull()
-    expect((empty.rendered.getByRole('button', { name: en.start }) as HTMLButtonElement).disabled).toBe(true)
+  it('keeps both services empty until the password form successfully saves a key', async () => {
+    const store = vi.fn(async (): Promise<string | undefined> => undefined).mockResolvedValueOnce('refused')
+    const credentials = { describe: async () => ({configured:false,writable:true}), store }
+    const load = async () => environment
+    const t = makeTranslate(en)
+    function Setup() {
+      const services = useSpeechServices(load, credentials, true)
+      const [providerId, setProviderId] = useState<string>()
+      return <>
+        <SpeechServicePickers services={services} openSetup={(_kind, id) => setProviderId(id)} t={t} />
+        {providerId && <SpeechSetup services={services} selection={{kind:'refine',providerId}} close={() => setProviderId(undefined)} t={t} />}
+      </>
+    }
+    const h = render(<Setup />)
+    const recognition = h.getByRole('combobox', {name:en.provider}) as HTMLSelectElement
+    const refine = h.getByRole('combobox', {name:en.refineProvider}) as HTMLSelectElement
+    await waitFor(() => { expect(refine.disabled).toBe(false) })
+    expect([recognition.value,refine.value]).toEqual(['',''])
+    fireEvent.change(refine, {target:{value:'setup:xai'}})
+    const input = h.getByLabelText(en.speechKeyLabel)
+    expect(input).toHaveProperty('type','password')
+    fireEvent.change(input, {target:{value:' sample-key '}})
+    fireEvent.click(h.getByRole('button', {name:en.speechSave}))
+    expect(await h.findByText(en.speechSaveFailed)).toBeTruthy()
+    expect([recognition.value,refine.value]).toEqual(['',''])
+    fireEvent.click(h.getByRole('button', {name:en.speechSave}))
+    await waitFor(() => { expect([recognition.value,refine.value]).toEqual(['xai','xai']) })
+    expect(store).toHaveBeenLastCalledWith('XAI_API_KEY','sample-key')
+    expect(h.queryByLabelText(en.speechKeyLabel)).toBeNull()
   })
 
-  it('sends headphonesDetected and hides voice enrollment until headphones are unchecked and a voiceprint provider exists', async () => {
-    startCapture.mockResolvedValue({ level: createSnapshotStore(0), stop: vi.fn() })
+  it('offers all four cloud providers in both pickers and stores Tencent credentials together', async () => {
+    const store = vi.fn(async (): Promise<string | undefined> => undefined)
+    const credentials = { describe: async () => ({ configured: false, writable: true }), store }
+    const load = async () => ({ ...environment, providers: [...environment.providers, ...Object.entries(cloudSpeech).map(([id, spec]) => ({
+      id, label: spec.label, fileLabel: spec.fileLabel, credentialRef: spec.ref,
+    }))] })
+    const t = makeTranslate(en)
+    function Setup() {
+      const services = useSpeechServices(load, credentials, true)
+      const [providerId, setProviderId] = useState<string>()
+      return <>
+        <SpeechServicePickers services={services} openSetup={(_kind, id) => setProviderId(id)} t={t} />
+        {providerId && <SpeechSetup services={services} selection={{ kind: 'refine', providerId }} close={() => setProviderId(undefined)} t={t} />}
+      </>
+    }
+    const h = render(<Setup />)
+    const recognition = h.getByRole('combobox', { name: en.provider }) as HTMLSelectElement
+    const refine = h.getByRole('combobox', { name: en.refineProvider }) as HTMLSelectElement
+    await waitFor(() => { expect(refine.disabled).toBe(false) })
+    for (const id of Object.keys(cloudSpeech)) {
+      for (const picker of [recognition, refine]) expect(picker.querySelector(`option[value="setup:${id}"]`)).toBeTruthy()
+    }
+    fireEvent.change(refine, { target: { value: 'setup:tencent' } })
+    expect(h.getByRole('link', { name: en.speechAccountAppId }).getAttribute('href')).toBe(cloudSpeech.tencent.account)
+    expect(h.getByLabelText('SecretKey')).toHaveProperty('type', 'password')
+    for (const [label, value] of [['AppID', 'bad'], ['SecretID', 'id-example'], ['SecretKey', 'key-example']]) {
+      fireEvent.change(h.getByLabelText(label!), { target: { value } })
+    }
+    fireEvent.click(h.getByRole('button', { name: en.speechSave }))
+    expect(await h.findByText(en.speechFieldsInvalid)).toBeTruthy()
+    expect(store).not.toHaveBeenCalled()
+    fireEvent.change(h.getByLabelText('AppID'), { target: { value: '123456' } })
+    fireEvent.click(h.getByRole('button', { name: en.speechSave }))
+    await waitFor(() => { expect([recognition.value, refine.value]).toEqual(['tencent', 'tencent']) })
+    expect(store).toHaveBeenCalledWith('TENCENT_ASR_CREDENTIALS', JSON.stringify({
+      appId: '123456', secretId: 'id-example', secretKey: 'key-example',
+    }))
+    expect(h.queryByLabelText('SecretKey')).toBeNull()
+  })
+
+  it('offers voice enrollment only when a voiceprint provider exists', () => {
     const withoutVoiceprint = mount()
-    expect(withoutVoiceprint.rendered.queryByText(en.enrollTitle)).toBeNull()
-    fireEvent.click(withoutVoiceprint.rendered.getByRole('checkbox', { name: en.headphones }))
-    expect(withoutVoiceprint.rendered.queryByText(en.enrollTitle)).toBeNull()
+    fireEvent.click(withoutVoiceprint.rendered.getByText(en.myVoiceprint))
+    expect(withoutVoiceprint.rendered.getByText(en.enrollUnavailable)).toBeTruthy()
+    expect(withoutVoiceprint.rendered.queryByRole('button', { name: en.enrollButton })).toBeNull()
     cleanup()
 
     const withVoiceprint = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
-    expect(withVoiceprint.rendered.queryByText(en.enrollTitle)).toBeNull()
-    fireEvent.click(withVoiceprint.rendered.getByRole('checkbox', { name: en.headphones }))
-    expect(withVoiceprint.rendered.getByText(en.enrollTitle)).toBeTruthy()
-    fireEvent.click(withVoiceprint.rendered.getByRole('button', { name: en.start }))
-    await waitFor(() => { expect(withVoiceprint.view.start).toHaveBeenCalledWith({ provider: 'assemblyai', language: 'en', sources: { mic: true, others: true }, headphonesDetected: false }) })
+    fireEvent.click(withVoiceprint.rendered.getByText(en.myVoiceprint))
+    expect(withVoiceprint.rendered.getByRole('button', { name: en.enrollButton })).toBeTruthy()
   })
 
-  it('leaves enrollment status unknown when the initial voiceEnrolled check fails', async () => {
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
-    h.view.voiceEnrolled.mockRejectedValueOnce(new Error('offline'))
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
-    await waitFor(() => { expect(h.rendered.getByText(en.enrollTitle)).toBeTruthy() })
-    expect(h.rendered.queryByText(en.enrolled)).toBeNull()
-    expect(h.rendered.queryByText(en.notEnrolled)).toBeNull()
+  it('leaves enrollment status unknown when the initial voiceprint status check fails', async () => {
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, {
+      voiceprintStatus: () => Promise.reject(new Error('offline')),
+    })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
+    await act(async () => {})
+    expect(h.rendered.getByText(en.voiceChecking)).toBeTruthy()
   })
 
   it('reports a page without media services without calling startCapture', async () => {
     const h = mount(
       { environment: { ...environment, voiceprintProviderId: 'camplusplus' } },
-      { voiceEnrolled: false, browser: () => { throw new CaptureError('unavailable') } },
+      { browser: () => { throw new CaptureError('unavailable') } },
     )
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
     await waitFor(() => { expect(h.rendered.getByText(en.enrollFailed.replace('{message}', en.captureUnavailable))).toBeTruthy() })
     expect(startCapture).not.toHaveBeenCalled()
   })
 
-  it('drops a voiceEnrolled answer that arrives after the section unmounts', async () => {
-    const settled = Promise.withResolvers<boolean>()
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceEnrolled: false, enrollVoice: () => Promise.reject(new Error('unused')) })
-    h.view.voiceEnrolled.mockReturnValueOnce(settled.promise)
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
+  it('drops a voiceprint status response that arrives after the section unmounts', async () => {
+    const settled = Promise.withResolvers<VoiceprintStatus>()
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceprintStatus: () => settled.promise })
+    expect(h.view.voiceprintStatus).toHaveBeenCalledOnce()
     h.rendered.unmount()
-    await act(async () => { settled.resolve(true) })
+    await act(async () => { settled.resolve({ legacy: true, zh: false, en: false }) })
   })
 
   it('records a reference clip and enrolls it, reporting the resulting status', async () => {
@@ -363,37 +464,46 @@ describe('MeetingTab', () => {
       for (let i = 0; i < 120; i += 1) onFrame(new ArrayBuffer(4))
       return { level: createSnapshotStore(0), stop: vi.fn() }
     })
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceEnrolled: false })
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
-    await waitFor(() => { expect(h.rendered.getByText(en.notEnrolled)).toBeTruthy() })
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
-    await waitFor(() => { expect(h.view.enrollVoice).toHaveBeenCalledWith('camplusplus', expect.any(String)) })
+    fireEvent.click(await h.rendered.findByRole('button', { name: en.enrollSave }))
+    await waitFor(() => { expect(h.view.enrollVoice).toHaveBeenCalledWith('camplusplus', expect.any(String), 'en') })
     await waitFor(() => { expect(h.rendered.getByText(en.enrollDone)).toBeTruthy() })
-    expect(h.rendered.getByText(en.enrolled)).toBeTruthy()
+    expect(h.rendered.getByText(en.voiceSampleCount.replace('{count}', '1'))).toBeTruthy()
     expect(h.rendered.getByRole('button', { name: en.enrollAgain })).toBeTruthy()
   })
 
-  it('shows the bilingual reading passage and counts recorded seconds', async () => {
+  it('shows one language at a time and saves the Chinese sample with its own recording progress', async () => {
     let deliver!: (frame: ArrayBuffer) => void
     startCapture.mockImplementation(async (_browser: unknown, _source: unknown, onFrame: (frame: ArrayBuffer) => void) => {
       deliver = onFrame
       return { level: createSnapshotStore(0), stop: vi.fn() }
     })
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceEnrolled: false })
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
-    expect(h.rendered.getByText(en.enrollScript)).toBeTruthy()
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
+    expect(h.rendered.getByText(en.enrollScriptEn)).toBeTruthy()
+    fireEvent.click(h.rendered.getByRole('button', { name: en.voiceSampleZh }))
+    expect(h.rendered.getByText(en.enrollScriptZh)).toHaveProperty('lang', 'zh-CN')
+    expect(h.rendered.queryByText(en.enrollScriptEn)).toBeNull()
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
     await waitFor(() => { expect(startCapture).toHaveBeenCalledOnce() })
     act(() => { for (let i = 0; i < 10; i += 1) deliver(new ArrayBuffer(4)) })
     expect(h.rendered.getByRole('button', { name: en.enrollRecording.replace('{seconds}', '1').replace('{total}', '12') })).toBeTruthy()
+    expect(h.rendered.getByRole('progressbar', { name: en.voiceRecordingProgress })).toHaveProperty('value', 1)
     act(() => { for (let i = 0; i < 110; i += 1) deliver(new ArrayBuffer(4)) })
-    await waitFor(() => { expect(h.view.enrollVoice).toHaveBeenCalledOnce() })
+    fireEvent.click(await h.rendered.findByRole('button', { name: en.enrollSave }))
+    await waitFor(() => {
+      expect(h.view.enrollVoice).toHaveBeenCalledWith('camplusplus', expect.any(String), 'zh')
+      expect(h.rendered.getByRole('button', { name: en.voiceSampleZh }).textContent).toContain(en.voiceSampleReady)
+    })
+    expect(h.rendered.getByRole('button', { name: en.voiceSampleEn }).textContent).toContain(en.voiceSampleMissing)
   })
 
   it('reports a mic-capture failure without calling enrollVoice', async () => {
     startCapture.mockRejectedValueOnce(new CaptureError('permission'))
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceEnrolled: false })
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
     await waitFor(() => { expect(h.rendered.getByText(en.enrollFailed.replace('{message}', en.capturePermission))).toBeTruthy() })
     expect(h.view.enrollVoice).not.toHaveBeenCalled()
@@ -406,8 +516,8 @@ describe('MeetingTab', () => {
       onEnded()
       return { level: createSnapshotStore(0), stop: vi.fn() }
     }) as Capture)
-    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } }, { voiceEnrolled: false })
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
+    const h = mount({ environment: { ...environment, voiceprintProviderId: 'camplusplus' } })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
     await waitFor(() => { expect(h.rendered.getByText(en.captureEnded.replace('{source}', en.mic))).toBeTruthy() })
     expect(h.view.enrollVoice).not.toHaveBeenCalled()
@@ -420,13 +530,13 @@ describe('MeetingTab', () => {
     })
     const h = mount(
       { environment: { ...environment, voiceprintProviderId: 'camplusplus' } },
-      { voiceEnrolled: false, enrollVoice: () => Promise.reject(new Error('no voiceprint seam')) },
+      { enrollVoice: () => Promise.reject(new Error('no voiceprint seam')) },
     )
-    fireEvent.click(h.rendered.getByRole('checkbox', { name: en.headphones }))
-    await waitFor(() => { expect(h.rendered.getByText(en.notEnrolled)).toBeTruthy() })
+    fireEvent.click(h.rendered.getByText(en.myVoiceprint))
     fireEvent.click(h.rendered.getByRole('button', { name: en.enrollButton }))
+    fireEvent.click(await h.rendered.findByRole('button', { name: en.enrollSave }))
     await waitFor(() => { expect(h.rendered.getByText(en.enrollFailed.replace('{message}', 'no voiceprint seam'))).toBeTruthy() })
-    expect(h.rendered.getByText(en.notEnrolled)).toBeTruthy()
+    expect(h.rendered.queryByText(en.voiceSampleCount.replace('{count}', '1'))).toBeNull()
   })
 
   it('lists saved recordings, reloads them when a meeting stops, and downloads one through a checked same-origin link', async () => {

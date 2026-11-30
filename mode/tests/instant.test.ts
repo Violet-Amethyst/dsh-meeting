@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { assistantModel } from '../../packages/meeting-controller/src/assistant-llm.ts'
 import { AssistantRuntime, type AssistantModel, type AssistantUpdate } from '../../packages/meeting-controller/src/assistant-runtime.ts'
+import { DEFAULT_SPEECH_MERGE_GAP_MS } from '../../packages/meeting-controller/src/speech-turns.ts'
+import type { MeetingId } from '../../packages/meeting-controller/src/types.ts'
 
 const policy = { requestTimeoutMs: 1000, maxInputChars: 100000, maxOutputChars: 20000, maxOutputTokens: 1800, maxTechnicalOutputTokens: 4000, trackReasoningEffort: 'off', escalationReasoningEffort: 'high', answerReasoningEffort: 'off' }
 const note = { text: '', version: 0, coveredSeq: -1 }
@@ -104,4 +106,70 @@ test('a confirmed repeat after escalation stays silent', async () => {
   await runtime.dispose()
   assert.deepEqual(calls, [false, false, true])
   assert.deepEqual(answered, ['general:First?'])
+})
+
+test('starting Instant during a meeting catches up on that meeting’s fragmented question', async () => {
+  const calls: Parameters<AssistantModel['track']>[] = []
+  const { runtime, answered } = runtimeWith(async (...call) => {
+    calls.push(call)
+    return { action: 'answer', question: 'Does the discount start next month and apply next year?', kind: 'general' }
+  })
+  try {
+    runtime.setMode('observe')
+    const previous = 'previous' as MeetingId
+    const current = 'current' as MeetingId
+    runtime.beginMeeting(previous)
+    runtime.accept({ seq: 1, meetingId: previous, source: 'mic', speaker: 'S2', text: 'Previous recording?', startMs: 0, endMs: 100 })
+    await runtime.finishMeeting(previous)
+    runtime.beginMeeting(current)
+    runtime.accept({ seq: 2, meetingId: current, source: 'mic', speaker: 'S2', text: 'Does the discount start next month, and', startMs: 0, endMs: 2500 })
+    runtime.accept({ seq: 3, meetingId: current, source: 'mic', speaker: 'S2', text: 'does it also apply next year?', startMs: 2500, endMs: 4500 })
+    runtime.setMode('instant')
+    await runtime.finishMeeting(current)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0][0].map(turn => turn.text), ['Does the discount start next month, and does it also apply next year?'])
+    assert.equal(calls[0][4], -1)
+    assert.deepEqual(answered, ['general:Does the discount start next month and apply next year?'])
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test('the classifier settles while later speech arrives, then catches up in speech order', async () => {
+  const calls: Parameters<AssistantModel['track']>[] = []
+  const started = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<void>()
+  const runtime = new AssistantRuntime(note, {
+    mergeGapMs: DEFAULT_SPEECH_MERGE_GAP_MS, maxTurnMs: 30000, maxTurnChars: 6000, recentTurns: 12,
+    observeIntervalMs: 300000, trackDelayMs: 0, maxAnswerChars: 20000,
+  }, {
+    summarize: async n => ({ text: n.text, coveredSeq: n.coveredSeq }),
+    track: async (...call) => {
+      calls.push(call)
+      if (calls.length === 1) {
+        started.resolve()
+        await first.promise
+      }
+      return { action: 'silent' }
+    },
+    answer: async function* () { yield 'unexpected answer' },
+  }, () => {}, 'instant')
+  const meetingId = 'current' as MeetingId
+  runtime.beginMeeting(meetingId)
+  runtime.setActive(true)
+  try {
+    runtime.accept({ seq: 1, meetingId, source: 'mic', speaker: 'S2', text: 'Do we start next month, and', startMs: 0, endMs: 2500 })
+    await started.promise
+    runtime.accept({ seq: 2, meetingId, source: 'mic', speaker: 'S3', text: 'Right.', startMs: 13000, endMs: 14000 })
+    runtime.accept({ seq: 3, meetingId, source: 'mic', speaker: 'S2', text: 'what happens next year?', startMs: 10200, endMs: 12200 })
+    assert.equal(calls[0][2].aborted, false)
+    first.resolve()
+    await runtime.finishMeeting(meetingId)
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1][0].map(turn => turn.sourceSegmentIds), [[1, 3], [2]])
+    assert.equal(calls[1][4], 1)
+  } finally {
+    first.resolve()
+    await runtime.dispose()
+  }
 })

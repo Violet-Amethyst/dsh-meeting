@@ -29,12 +29,12 @@ describe('transcriptRows', () => {
   it('orders segments by offset, merges close same-speaker segments of one source, and keeps the first offset', () => {
     expect(transcriptRows([
       segment(1, 'me', 'Hello', 0, 500), segment(3, 'S1', 'Hi', 1300, 1500), segment(2, 'me', 'there', 800, 1200),
-      segment(4, 'S1', 'again', 5000, 5200), segment(5, 'S1', 'mic side', 5300, 5400, 'mic'),
+      segment(4, 'S1', 'again', 14_000, 14_200), segment(5, 'S1', 'mic side', 14_300, 14_400, 'mic'),
     ])).toMatchObject([
       { key: '1', speaker: 'me', startMs: 0, text: 'Hello there' },
       { key: '3', speaker: 'S1', startMs: 1300, text: 'Hi' },
-      { key: '4', speaker: 'S1', startMs: 5000, text: 'again' },
-      { key: '5', speaker: 'S1', startMs: 5300, text: 'mic side' },
+      { key: '4', speaker: 'S1', startMs: 14_000, text: 'again' },
+      { key: '5', speaker: 'S1', startMs: 14_300, text: 'mic side' },
     ])
     expect(transcriptRows([])).toEqual([])
     expect(formatClock(65_000)).toBe('1:05')
@@ -65,7 +65,7 @@ describe('MeetingView', () => {
     expect(view.getByText('Hello')).toBeTruthy()
     expect(view.getByText('typing…')).toBeTruthy()
     expect(view.getByText('hmm')).toBeTruthy()
-    expect(view.getByText('S2')).toBeTruthy()
+    expect(view.getByText('Speaker 2')).toBeTruthy()
     expect(view.getAllByText(en.me).length).toBe(2)
     expect(view.container.querySelectorAll('[data-meeting-id]')).toHaveLength(2)
   })

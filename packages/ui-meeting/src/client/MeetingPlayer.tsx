@@ -15,6 +15,8 @@ export interface RecordingSource {
   list(): Promise<readonly MeetingRecordingInfo[]>
   /** @param meetingId - a saved recording. @returns its same-origin playback URL. */
   url(meetingId: string): string
+  /** @param meetingId - a saved recording. @returns its same-origin download URL. */
+  downloadUrl(meetingId: string): string
 }
 
 /** Playback state and actions shared by the bar and the transcript rows. */

@@ -1,5 +1,6 @@
 /** Incremental finalized speech assembly. Partials never enter the assistant's question pipeline. */
 import type { MeetingId, MeetingSource } from './types.ts'
+import { canMergeSpeechTurn, joinSpeechText } from './speech-turns.ts'
 
 /** One immutable ASR fact, addressed by its durable Session sequence. */
 export interface AssistantSegment {
@@ -41,6 +42,7 @@ export interface TurnPolicy {
 /** Append-only input cursor and bounded recent turns; callers retain original events separately. */
 export class AssistantTurnAssembler {
   private sequence = -1
+  private segments: readonly AssistantSegment[] = []
   private recent: readonly AssistantTurn[] = []
 
   constructor(private readonly policy: TurnPolicy) {}
@@ -51,6 +53,12 @@ export class AssistantTurnAssembler {
    */
   snapshot(): readonly AssistantTurn[] { return this.recent }
 
+  /** Discard speech from the prior recording while keeping the Session's delivery cursor. */
+  reset(): void {
+    this.segments = []
+    this.recent = []
+  }
+
   /**
    * Group adjacent same-speaker facts within configured bounds.
    * @param segment - committed ASR segment.
@@ -60,22 +68,32 @@ export class AssistantTurnAssembler {
     if (segment.seq <= this.sequence) return undefined
     this.sequence = segment.seq
     if (!segment.text.trim()) return undefined
-    const prior = this.recent.at(-1)
-    const identity = segment.speaker === 'me' ? 'me' : segment.speaker && segment.speaker !== 'unknown' ? 'other' : 'unknown'
-    const merge = prior !== undefined && prior.meetingId === segment.meetingId
-      && prior.source === segment.source && prior.speaker === segment.speaker
-      && segment.startMs >= prior.startMs && segment.startMs - prior.endMs <= this.policy.mergeGapMs
-      && segment.endMs - prior.startMs <= this.policy.maxTurnMs
-      && prior.text.length + segment.text.length + 1 <= this.policy.maxTurnChars
-    const turn: AssistantTurn = merge ? {
-      ...prior, text: `${prior.text} ${segment.text}`, endMs: Math.max(prior.endMs, segment.endMs),
-      sourceSegmentIds: [...prior.sourceSegmentIds, segment.seq], revision: prior.revision + 1,
-    } : {
-      id: `${segment.meetingId}:${segment.seq}`, meetingId: segment.meetingId, speaker: segment.speaker,
-      identity, source: segment.source, text: segment.text, startMs: segment.startMs, endMs: segment.endMs,
-      sourceSegmentIds: [segment.seq], revision: 1,
+    // Separate audio sources can finalize in a different order from the conversation.
+    const segments = [...this.segments, segment].sort((left, right) => left.startMs - right.startMs || left.seq - right.seq)
+    const turns: AssistantTurn[] = []
+    for (const part of segments) {
+      const prior = turns.at(-1)
+      if (prior?.meetingId === part.meetingId && canMergeSpeechTurn(prior, part, this.policy)) {
+        turns[turns.length - 1] = {
+          ...prior, text: joinSpeechText(prior.text, part.text), endMs: Math.max(prior.endMs, part.endMs),
+          sourceSegmentIds: [...prior.sourceSegmentIds, part.seq], revision: prior.revision + 1,
+        }
+      } else {
+        turns.push(newTurn(part))
+      }
     }
-    this.recent = [...(merge ? this.recent.slice(0, -1) : this.recent), turn].slice(-this.policy.recentTurns)
-    return turn
+    this.recent = turns.slice(-this.policy.recentTurns)
+    const kept = new Set(this.recent.flatMap(turn => turn.sourceSegmentIds))
+    this.segments = segments.filter(part => kept.has(part.seq))
+    return this.recent.find(turn => turn.sourceSegmentIds.includes(segment.seq))
+  }
+}
+
+function newTurn(segment: AssistantSegment): AssistantTurn {
+  const identity = segment.speaker === 'me' ? 'me' : segment.speaker && segment.speaker !== 'unknown' ? 'other' : 'unknown'
+  return {
+    id: `${segment.meetingId}:${segment.seq}`, meetingId: segment.meetingId, speaker: segment.speaker,
+    identity, source: segment.source, text: segment.text, startMs: segment.startMs, endMs: segment.endMs,
+    sourceSegmentIds: [segment.seq], revision: 1,
   }
 }

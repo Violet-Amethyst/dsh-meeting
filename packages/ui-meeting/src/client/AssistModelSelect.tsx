@@ -4,6 +4,7 @@ import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types
 import type { AssistantModelSelection, AssistantSnapshot } from '@deepseek-ai/dsh-api-meeting-controller/types'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { INSTANT_FLASH_LABEL, INSTANT_FLASH_MODEL } from '../../../meeting-controller/src/assistant-data.ts'
 import { AssistDropdown } from './AssistDropdown.tsx'
 
 /** @param props - assistant preference, provider catalog and selection command. @returns independent model controls. */
@@ -20,7 +21,9 @@ export function AssistModelSelect({ assistant, catalog, select, t }: PropsLocale
   const current = choices.find(choice => choice.group.id === selected?.provider && choice.model.id === selected.model)
   const defaultChoice = choices.find(choice => choice.group.id === assistant.defaultModel?.provider
     && choice.model.id === assistant.defaultModel.model)
-  const defaultLabel = defaultChoice?.model.name ?? assistant.defaultModel?.model ?? t('assistModelChat')
+  const defaultModelId = assistant.defaultModel?.model
+  const builtInDefault = assistant.mode === 'instant' ? INSTANT_FLASH_LABEL : t('assistModelChat')
+  const defaultLabel = defaultChoice?.model.name ?? (defaultModelId === INSTANT_FLASH_MODEL ? INSTANT_FLASH_LABEL : defaultModelId) ?? builtInDefault
   const reasoning = current?.model.reasoning
   const modelItems: MenuEntry[] = [{ id: '', label: t('assistModelDefault', { model: defaultLabel }) }]
   for (const group of catalog?.groups ?? []) {

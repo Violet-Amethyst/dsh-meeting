@@ -63,4 +63,13 @@ export async function linkRuntimePeers(){
   if(existing)await unlink(link)
   await symlink(target,link,'dir')
  }
+ // Linked development builds can reuse the workstation's installed native runtime.
+ const senseVoice=workspace.get('@deepseek-ai/dsh-experimental-speech-to-text-sensevoice')
+ const nativeLink=join(root,'node_modules','sherpa-onnx-node')
+ if(senseVoice && !await lstat(nativeLink).catch(error=>{if(error.code==='ENOENT')return null;throw error})){
+  let nativeManifest
+  try { nativeManifest=createRequire(senseVoice).resolve('sherpa-onnx-node/package.json') }
+  catch(error){if(error.code==='MODULE_NOT_FOUND')return;throw error}
+  await symlink(dirname(nativeManifest),nativeLink,'dir').catch(error=>{if(error.code!=='EEXIST')throw error})
+ }
 }

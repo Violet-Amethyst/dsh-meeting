@@ -21,6 +21,10 @@ export type AsrWireEvent =
 export interface AsrWireProtocol {
   /** Text frame sent once the socket opens, before any audio; absent when the URL carries the configuration. */
   readonly hello?: string
+  /** Encode a PCM frame when the vendor doesn't accept raw binary audio. */
+  encodeAudio?(pcm16: Uint8Array): string | Uint8Array
+  /** Binary frame to send before the first PCM frame, such as a streaming WAV header. */
+  readonly audioHeader?: Uint8Array
   /** Whether audio may flow as soon as the socket opens; otherwise audio waits for a decoded `ready`. */
   readonly readyOnOpen: boolean
   /** Frame telling the vendor no more audio follows; a function receives how many audio frames were sent. */
@@ -140,6 +144,7 @@ export function openAsrWebSocket(options: AsrWebSocketOptions): Promise<AsrStrea
   let ending: Promise<void> | undefined
   const socket = new (WebSocket as unknown as NodeWebSocketConstructor)(options.url, { headers: { ...options.headers } })
   socket.binaryType = 'arraybuffer'
+  const send = (value: string | Uint8Array): void => socket.send(typeof value === 'string' ? value : asFrame(value))
 
   const close = (code: number, reason: string): void => {
     if (closed) return
@@ -202,7 +207,8 @@ export function openAsrWebSocket(options: AsrWebSocketOptions): Promise<AsrStrea
   const stream: AsrStream = {
     write: (pcm16) => {
       if (closed || ending !== undefined) return
-      socket.send(asFrame(pcm16))
+      if (sentFrames === 0 && protocol.audioHeader !== undefined) send(protocol.audioHeader)
+      send(protocol.encodeAudio?.(pcm16) ?? pcm16)
       sentFrames += 1
     },
     end: () => ending ??= new Promise<void>((resolve) => {
@@ -210,7 +216,7 @@ export function openAsrWebSocket(options: AsrWebSocketOptions): Promise<AsrStrea
       const timer = setTimeout(() => { fail(new AsrTransportError('protocol', 'vendor did not flush final results before end timeout')) }, options.endTimeoutMs)
       onFinished = () => { clearTimeout(timer); resolve() }
       const farewell = typeof protocol.farewell === 'function' ? protocol.farewell(sentFrames) : protocol.farewell
-      socket.send(typeof farewell === 'string' ? farewell : asFrame(farewell))
+      send(farewell)
     }),
     segments: queue,
     ...protocol.vocabularyUpdate === undefined ? {} : {

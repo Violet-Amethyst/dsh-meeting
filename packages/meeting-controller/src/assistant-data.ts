@@ -2,6 +2,10 @@
 import type { AssistantNote } from './assistant-runtime.ts'
 import type { MeetingId } from './types.ts'
 
+/** DSH's model ID and display name for the built-in Instant default. */
+export const INSTANT_FLASH_MODEL = 'deepseek-flash'
+export const INSTANT_FLASH_LABEL = 'DeepSeek-V4.1-Flash'
+
 /** Independent model choice for meeting assistance; never changes the Chat model. */
 export interface AssistantModelSelection {
   readonly provider: string

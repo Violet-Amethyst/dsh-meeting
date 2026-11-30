@@ -36,7 +36,7 @@
 
 ## 浏览器界面
 
-Session 所属的助手保留一份已提交背景 Note 和独立的私人回答。观察模式定期整理背景；即时模式暂停自动更新。两种模式均允许手动保存和重新生成；保存的 Note 保持锁定，直到显式重新生成成功。最终发言按发言人和通道组装成有界话轮；临时文本不触发回答生成。问题判断和流式回答通过独立选择的辅助模型路由分别发出可取消请求。仅活跃的辅助查看者允许自动推理；录音所有权与此独立。参见[控制器契约](../../packages/api/meeting-controller/README.zh.md#private-meeting-assistance)和[持久化记录](../persistence-changes/2026-09-23-meeting-assistant.zh.md)。
+Session 所属的助手保留一份已提交的背景 Note 和独立的私人回答。观察模式定期整理背景，即时模式暂停自动更新。两种模式均允许手动保存和重新生成。保存的 Note 保持锁定，直到显式重新生成成功。助手按发言人和通道将最终发言组装成有界话轮。问题判断和流式回答通过独立选择的辅助模型路由分别发出可取消请求。录音期间切换标签页时自动推理会继续，直到助手处理完最后的发言。参见[控制器契约](../../packages/meeting-controller/README.zh.md#private-meeting-assistance)和[持久化记录](../persistence-changes/2026-09-23-meeting-assistant.zh.md)。
 
 右侧栏的会议模式标签页选择音频来源、提供方和语言，通过凭据域保存提供方密钥，并开始或结束录制；会话的会议视图从日志渲染转录内容并附带实时的部分文本行。[决策记录](../../.agents/notes/implemented/architecture/2026-09-21-meeting-mode.zh.md)解释了双流的发言人归属与“仅录制时接收音频”的规则。
 

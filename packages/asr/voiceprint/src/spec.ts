@@ -26,17 +26,18 @@ export const voiceprintProfileRecord = z.object({
 /** One stored voiceprint profile, inferred from {@link voiceprintProfileRecord}. */
 export type VoiceprintProfileRecord = z.infer<typeof voiceprintProfileRecord>
 
-/** Key of the single self-profile record; this domain enrolls exactly one speaker (the harness's own user). */
+/** Key used by earlier versions for a shared reference recording. */
 export const VOICEPRINT_SELF_KEY = 'self'
 
+/** All records belong to the same person. Each language can be replaced independently. */
+export const VOICEPRINT_SAMPLE_KEYS = { legacy: VOICEPRINT_SELF_KEY, zh: 'self:zh', en: 'self:en' } as const
+type VoiceprintSampleKey = typeof VOICEPRINT_SAMPLE_KEYS[keyof typeof VOICEPRINT_SAMPLE_KEYS]
+
 /**
- * The voiceprint domain spec: one `profile` table holding the single
- * enrolled record at {@link VOICEPRINT_SELF_KEY}. Opened through
- * `ctx.storageDomain.open`; the spec object is the single source of the
- * domain's identity, version, and schema.
+ * The records share the existing schema so older single-sample enrollment remains readable.
  */
 export const voiceprintDomainSpec = defineDomain({
   name: 'voiceprint',
   version: 1,
-  tables: { profile: domainTable<typeof VOICEPRINT_SELF_KEY, VoiceprintProfileRecord>(voiceprintProfileRecord) },
+  tables: { profile: domainTable<VoiceprintSampleKey, VoiceprintProfileRecord>(voiceprintProfileRecord) },
 })

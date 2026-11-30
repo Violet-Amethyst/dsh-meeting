@@ -1,14 +1,17 @@
 /** The right-sidebar meeting panel: sources, provider, keys, start/stop, and live status. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MeetingRecordingInfo, MeetingSource, MeetingVocabularyTerm } from '@deepseek-ai/dsh-api-meeting-controller/types'
+import type { MeetingRecordingInfo, MeetingSource, VoiceprintLanguage, VoiceprintStatus } from '@deepseek-ai/dsh-api-meeting-controller/types'
 import type { MeetingView, MeetingViewState } from '@deepseek-ai/dsh-api-meeting-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { CaptureError, listInputDevices, startCapture, type AudioCapture, type CaptureBrowser, type CaptureSource, type InputDevice } from './audio-capture.ts'
-import type { CredentialState, MeetingTabInjected } from './face.ts'
+import type { MeetingTabInjected } from './face.ts'
 import type {} from './locales.ts'
-import { refineProviderFor, rememberProviders, rememberRefineProvider, rememberedProvider, rememberedRefineProvider } from './provider-choice.ts'
+import { saveRecording } from './meeting-download.ts'
+import { SpeechServicePickers } from './SpeechSetup.tsx'
+import { MeetingLanguages, rememberedLanguage, rememberLanguage } from './MeetingLanguages.tsx'
+import { BASIC_SPEECH_LANGUAGES, chooseSpeechLanguage } from '../../../asr/asr/src/languages.ts'
 import css from './meeting.module.css'
 
 /** Sidebar tab owner props, framework hooks, and the injected meeting model. */
@@ -17,32 +20,48 @@ export type MeetingTabProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLoca
 /** Which capture the "others" channel uses. */
 type OthersMode = 'display' | 'device'
 
-/** Language choices offered by the picker; an empty id means automatic detection. */
-const LANGUAGES = ['en', 'zh'] as const
-type MeetingLanguage = typeof LANGUAGES[number]
-
-/** Per-viewer convenience: the language last chosen in this browser. */
-const LANGUAGE_KEY = 'dsh-meeting:language'
-function rememberedLanguage(): MeetingLanguage | undefined {
-  try { const value = globalThis.localStorage?.getItem(LANGUAGE_KEY); return LANGUAGES.find(code => code === value) }
-  catch { return undefined /* Storage can be blocked; the Host default applies. */ }
-}
-
 /** `startCapture` delivers fixed 100 ms frames. */
 const FRAMES_PER_SECOND = 10
 
-/** Voice-enrollment reference length: long enough to read the English and Chinese passage once. */
+/** Length of one language's reference clip. */
 const ENROLL_SECONDS = 12
 const ENROLL_FRAME_COUNT = ENROLL_SECONDS * FRAMES_PER_SECOND
 
 /** Localized text for one capture failure. */
 function captureMessage(t: MeetingTabProps['t'], error: unknown): string {
   if (error instanceof CaptureError) {
-    if (error.code === 'permission') return t('capturePermission')
-    if (error.code === 'noAudio') return t('captureNoAudio')
-    return t('captureUnavailable')
+    switch (error.code) {
+      case 'permission': return t('capturePermission')
+      case 'noAudio': return t('captureNoAudio')
+      case 'unavailable': return t('captureUnavailable')
+      case 'desktop-audio-unavailable': return t('captureDesktopUnavailable')
+      case 'system-audio-permission': return t('captureSystemAudioPermission')
+      case 'screen-recording-permission': return t('captureScreenPermission')
+      case 'microphone-permission': return t('captureMicrophonePermission')
+    }
   }
   return error instanceof Error ? error.message : String(error)
+}
+
+function sharedAudioChoice(browser: () => CaptureBrowser): 'othersSystem' | 'othersDisplay' | undefined {
+  try {
+    const media = browser()
+    if (media.nativeAudio !== undefined || media.nativeAudioMissing) return 'othersSystem'
+    if (typeof media.mediaDevices.getDisplayMedia === 'function') return 'othersDisplay'
+  } catch { /* The user can still select an input device if one becomes available. */ }
+  return undefined
+}
+
+function AudioSourceHelp({ label, text, children }: { label: string; text: string; children: ReactNode }) {
+  const id = useId()
+  const [dismissed, setDismissed] = useState(false)
+  return <div className={css.sourceLabel}>
+    {children}<button type="button" className={css.sourceHelp}
+      aria-label={label} aria-describedby={id}
+      onMouseLeave={() => setDismissed(false)} onBlur={() => setDismissed(false)}
+      onKeyDown={event => { if (event.key === 'Escape') setDismissed(true) }}>?</button>
+    <span className={css.sourceExplanation} role="tooltip" id={id} hidden={dismissed}>{text}</span>
+  </div>
 }
 
 /**
@@ -50,20 +69,17 @@ function captureMessage(t: MeetingTabProps['t'], error: unknown): string {
  * @param props - tab copy, tab info, and the injected meeting model.
  * @returns the panel.
  */
-export function MeetingTab({ useMeetingState, view, browser, credentials, t }: MeetingTabProps): ReactNode {
+export function MeetingTab({ useMeetingState, view, browser, speechServices, openSpeechSetup, t }: MeetingTabProps): ReactNode {
   const state = useMeetingState(value => value)
+  const sharedAudio = sharedAudioChoice(browser)
   const [micEnabled, setMicEnabled] = useState(true)
   const [micDevice, setMicDevice] = useState('')
-  const [othersEnabled, setOthersEnabled] = useState(() => {
-    try { const media = browser(); return media.nativeAudio !== undefined || typeof media.mediaDevices.getDisplayMedia === 'function' }
-    catch { return false }
-  })
+  const [othersEnabled, setOthersEnabled] = useState(sharedAudio !== undefined)
   const [othersMode, setOthersMode] = useState<OthersMode>('display')
   const [othersDevice, setOthersDevice] = useState('')
-  const [voiceEnrolled, setVoiceEnrolled] = useState<boolean | undefined>(undefined)
-  const [provider, setProvider] = useState(rememberedProvider)
-  const [refineProvider, setRefineProvider] = useState(rememberedRefineProvider)
-  const [language, setLanguage] = useState<MeetingLanguage | undefined>(rememberedLanguage)
+  const [voiceprints, setVoiceprints] = useState<VoiceprintStatus>()
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [language, setLanguage] = useState(rememberedLanguage)
   const [devices, setDevices] = useState<readonly InputDevice[]>([])
   const [captureError, setCaptureError] = useState<string | undefined>(undefined)
   const captures = useRef(new Map<MeetingSource, AudioCapture>())
@@ -76,7 +92,12 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
   useEffect(() => { void view.loadEnvironment() }, [view])
   useEffect(() => {
     let cancelled = false
-    void view.voiceEnrolled().then(value => { if (!cancelled) setVoiceEnrolled(value) }, () => {})
+    void view.voiceprintStatus().then(status => {
+      if (cancelled) return
+      setVoiceprints(previous => ({
+        legacy: status.legacy, zh: status.zh || previous?.zh === true, en: status.en || previous?.en === true,
+      }))
+    }, () => {})
     return () => { cancelled = true }
   }, [view])
   useEffect(() => {
@@ -88,10 +109,14 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
   }, [browser])
 
   const environment = state.environment
-  const chosenProvider = (environment?.providers ?? []).some(item => item.id === provider) ? provider : environment?.defaultProvider ?? ''
-  const fileProviders = (environment?.providers ?? []).filter(item => item.fileLabel !== undefined)
-  const chosenRefineProvider = fileProviders.some(item => item.id === refineProvider) ? refineProvider : environment?.refineProvider ?? ''
-  const chosenLanguage: MeetingLanguage = language ?? LANGUAGES.find(code => code === environment?.defaultLanguage) ?? 'en'
+  const chosenProvider = speechServices.recognitionId
+  const chosenRefineProvider = speechServices.refineId
+  const provider = speechServices.providers.find(item => item.id === chosenProvider)
+  const supportedLanguages = chosenProvider ? provider?.languages ?? BASIC_SPEECH_LANGUAGES : []
+  const chosenLanguage = chooseSpeechLanguage(supportedLanguages, language, environment?.defaultLanguage ?? 'en')
+  const refineProvider = speechServices.providers.find(item => item.id === chosenRefineProvider)
+  const refineSupportsLanguage = chosenLanguage === undefined || (refineProvider?.fileLanguages ?? BASIC_SPEECH_LANGUAGES).includes(chosenLanguage)
+  const startRefineProvider = refineSupportsLanguage && chosenRefineProvider ? chosenRefineProvider : null
 
   const stopCaptures = useCallback(() => {
     generation.current += 1
@@ -110,11 +135,13 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
     let media: CaptureBrowser
     try { media = browser() } catch (error) { setCaptureError(t('captureFailed', { source: t(source), message: captureMessage(t, error) })); return false }
     try {
-      const running = await startCapture(media, target, (frame) => { view.send(source, frame) }, () => {
+      const running = await startCapture(media, target, (frame) => { view.send(source, frame) }, (error) => {
         captures.current.get(source)?.stop()
         captures.current.delete(source)
         setLevels(current => ({ ...current, [source]: 0 }))
-        setCaptureError(t('captureEnded', { source: t(source) }))
+        setCaptureError(error === undefined
+          ? t('captureEnded', { source: t(source) })
+          : t('captureFailed', { source: t(source), message: captureMessage(t, error) }))
       })
       if (attempt !== generation.current) { running.stop(); return false }
       captures.current.get(source)?.stop()
@@ -129,7 +156,7 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
   }, [browser, t, view])
 
   const start = useCallback(async () => {
-    if (acquiring.current) return
+    if (acquiring.current || voiceBusy || chosenProvider === '' || chosenLanguage === undefined) return
     acquiring.current = true
     setPreparing(true)
     const attempt = generation.current
@@ -139,7 +166,7 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
       // Capture first: a permission prompt the user dismisses must not leave a provider stream running.
       if (sources.mic && !await capture('mic', { kind: 'microphone', ...micDevice === '' ? {} : { deviceId: micDevice } })) return
       if (sources.others && !await capture('others', othersMode === 'display' ? { kind: 'display' } : { kind: 'device', deviceId: othersDevice })) { stopCaptures(); return }
-      await view.start({ provider: chosenProvider, language: chosenLanguage, sources, ...chosenRefineProvider === '' ? {} : { refineProvider: chosenRefineProvider } })
+      await view.start({ provider: chosenProvider, language: chosenLanguage, sources, refineProvider: startRefineProvider })
       if (attempt !== generation.current) await view.stop()
       if (view.state.getSnapshot().phase !== 'recording') stopCaptures()
     } finally {
@@ -147,8 +174,8 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
       setPreparing(false)
     }
   }, [
-    capture, chosenLanguage, chosenProvider, chosenRefineProvider, micDevice, micEnabled, othersDevice, othersEnabled, othersMode,
-    stopCaptures, view,
+    capture, chosenLanguage, chosenProvider, startRefineProvider, micDevice, micEnabled, othersDevice, othersEnabled, othersMode,
+    stopCaptures, view, voiceBusy,
   ])
 
   const stop = useCallback(async () => {
@@ -170,14 +197,15 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
 
   const busy = preparing || state.phase === 'starting' || state.phase === 'stopping'
   const recording = state.phase === 'recording'
-  const canStart = !busy && !recording && chosenProvider !== '' && (micEnabled || othersEnabled)
+  const canStart = !busy && !voiceBusy && !recording && chosenProvider !== '' && chosenLanguage !== undefined && (micEnabled || othersEnabled)
   const issue = state.issue
   const error = issue === undefined
     ? state.error
     : issue === 'providerFailed'
       ? t('providerFailed', { message: state.error ?? '' })
       : t(issue)
-  const status = recording ? t('recording') : busy ? t(state.phase === 'starting' ? 'starting' : 'stopping') : state.phase === 'stopped' ? t('stopped') : t('idle')
+  const busyStatus = t(state.phase === 'starting' ? 'starting' : state.phase === 'stopping' ? 'stopping' : 'capturePreparing')
+  const status = recording ? t('recording') : busy ? busyStatus : state.phase === 'stopped' ? t('stopped') : t('idle')
 
   return <section className={css.panel} data-meeting-tab>
     <div className={css.status} role="status">
@@ -191,7 +219,9 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
 
     <fieldset className={css.group} disabled={busy}>
       <legend className={css.legend}>{t('sources')}</legend>
-      <Checkbox disabled={recording} checked={micEnabled} onChange={setMicEnabled} label={t('roomMic')} />
+      <AudioSourceHelp label={t('audioSourceHelp', { source: t('roomMic') })} text={t('microphoneHelp')}>
+        <Checkbox disabled={recording} checked={micEnabled} onChange={setMicEnabled} label={t('roomMic')} />
+      </AudioSourceHelp>
       {micEnabled && <select className={css.select} aria-label={t('micDevice')} value={micDevice} onChange={(event) => {
         const deviceId = event.target.value
         changeSource('mic', { kind: 'microphone', ...deviceId === '' ? {} : { deviceId } }, () => { setMicDevice(deviceId) })
@@ -199,12 +229,14 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
         <option value="">{t('micDefault')}</option>
         {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
       </select>}
-      <Checkbox disabled={recording} checked={othersEnabled} onChange={setOthersEnabled} label={t('others')} />
+      <AudioSourceHelp label={t('audioSourceHelp', { source: t('others') })} text={t('systemAudioHelp')}>
+        <Checkbox disabled={recording} checked={othersEnabled} onChange={setOthersEnabled} label={t('others')} />
+      </AudioSourceHelp>
       {othersEnabled && <select className={css.select} aria-label={t('others')} value={othersMode} onChange={(event) => {
         const mode = event.target.value as OthersMode
         changeSource('others', mode === 'display' ? { kind: 'display' } : { kind: 'device', deviceId: othersDevice }, () => { setOthersMode(mode) })
       }}>
-        <option value="display">{t('othersDisplay')}</option>
+        <option value="display">{t(sharedAudio ?? 'othersDisplay')}</option>
         <option value="device">{t('othersDevice')}</option>
       </select>}
       {othersEnabled && othersMode === 'device' && <select className={css.select} aria-label={t('othersDevice')} value={othersDevice} onChange={(event) => {
@@ -214,53 +246,26 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
         <option value="">{t('micDefault')}</option>
         {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
       </select>}
-      <p className={css.muted} role="status">{t(environment?.voiceprintProviderId !== undefined && voiceEnrolled ? 'voiceMatchMode' : 'allAsOther')}</p>
-      <p className={css.muted}>{voiceEnrolled === undefined ? t('voiceChecking') : voiceEnrolled ? t(environment?.voiceprintProviderId !== undefined ? 'voiceStored' : 'voiceStoredInactive') : t('notEnrolled')}</p>
+      <p className={css.muted} role="status">{t(environment?.voiceprintProviderId !== undefined &&
+        (voiceprints?.legacy || voiceprints?.zh || voiceprints?.en) ? 'voiceMatchMode' : 'allAsOther')}</p>
     </fieldset>
 
-    {environment?.voiceprintProviderId !== undefined && !recording
-      && <VoiceEnrollSection view={view} browser={browser} providerId={environment.voiceprintProviderId} onEnrolled={() => setVoiceEnrolled(true)} t={t} />}
+    <SpeechServicePickers services={speechServices} openSetup={openSpeechSetup} disabled={busy || recording} t={t} />
+    {speechServices.failed && <p role="alert">{t('speechLookupFailed')}</p>}
 
-    <fieldset className={css.group} disabled={busy || recording}>
-      <legend className={css.legend}>{t('provider')}</legend>
-      <select className={css.select} aria-label={t('provider')} value={chosenProvider} onChange={(event) => {
-        const id = event.target.value
-        const refine = refineProviderFor(id, fileProviders.map(item => item.id), chosenRefineProvider)
-        setProvider(id)
-        setRefineProvider(refine)
-        rememberProviders(id, refine)
-      }}>
-        {(environment?.providers ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select>
-    </fieldset>
-
-    {fileProviders.length > 0 && <fieldset className={css.group} disabled={busy || recording}>
-      <legend className={css.legend}>{t('refineProvider')}</legend>
-      <select className={css.select} aria-label={t('refineProvider')} value={chosenRefineProvider} onChange={(event) => {
-        const id = event.target.value
-        setRefineProvider(id)
-        rememberRefineProvider(id)
-      }}>
-        {fileProviders.map(item => <option key={item.id} value={item.id}>{item.fileLabel}</option>)}
-      </select>
-    </fieldset>}
-
-    <fieldset className={css.group} disabled={busy || recording}>
-      <legend className={css.legend}>{t('language')}</legend>
-      <div className={css.actions} role="radiogroup" aria-label={t('language')}>
-        {LANGUAGES.map(code => <Button key={code} variant={chosenLanguage === code ? 'primary' : 'outline'} role="radio" aria-checked={chosenLanguage === code} onClick={() => {
-          setLanguage(code)
-          try { globalThis.localStorage?.setItem(LANGUAGE_KEY, code) }
-          catch { /* Storage can be blocked; the choice still applies to this page. */ }
-        }}>{code === 'en' ? t('language_en') : t('language_zh')}</Button>)}
-      </div>
-    </fieldset>
+    <MeetingLanguages supported={supportedLanguages} selected={chosenLanguage}
+      disabled={busy || recording} configured={chosenProvider !== ''}
+      choose={code => { setLanguage(code); rememberLanguage(code) }} t={t} />
+    {chosenRefineProvider !== '' && !refineSupportsLanguage && <small className={css.muted}>{t('languageRefineUnavailable')}</small>}
 
     <div className={css.actions}>
       {recording
         ? <Button variant="primary" onClick={() => { void stop() }}>{t('stop')}</Button>
-        : <Button variant="primary" disabled={!canStart} onClick={() => { void start() }}>{busy ? t(state.phase === 'starting' ? 'starting' : 'stopping') : t('start')}</Button>}
-      {state.phase === 'stopped' && state.info !== undefined && <Button variant="outline" onClick={() => { void view.refine(undefined, chosenRefineProvider === '' ? undefined : chosenRefineProvider) }}>{t('refineButton')}</Button>}
+        : <Button variant="primary" disabled={!canStart} onClick={() => { void start() }}>{busy ? busyStatus : t('start')}</Button>}
+      {state.phase === 'stopped' && state.info !== undefined && <Button variant="outline" onClick={() => {
+        if (chosenRefineProvider === '') openSpeechSetup('refine')
+        else void view.refine(undefined, chosenRefineProvider)
+      }}>{t('refineButton')}</Button>}
     </div>
     {state.phase === 'stopped' && state.info !== undefined && <p className={css.muted}>{t('refineHint')}</p>}
 
@@ -274,9 +279,13 @@ export function MeetingTab({ useMeetingState, view, browser, credentials, t }: M
       <p className={css.muted}>{t('hint')}</p>
     </div>}
 
-    <KeySection providers={environment?.providers ?? []} credentials={credentials} t={t} />
-    <VocabularySection view={view} phase={state.phase} t={t} />
+    <Button variant="outline" size="sm" disabled={busy || recording} onClick={() => openSpeechSetup()}>{t('speechManageKeys')}</Button>
     <RecordingsSection view={view} phase={state.phase} t={t} />
+    <VoiceEnrollSection view={view} browser={browser}
+      providerId={environment?.voiceprintProviderId} micDevice={micDevice} status={voiceprints} defaultLanguage={chosenLanguage === 'zh' ? 'zh' : 'en'}
+      disabled={busy || recording}
+      onEnrolled={sample => setVoiceprints(previous => ({ ...previous ?? { legacy: false, zh: false, en: false }, [sample]: true }))}
+      onBusy={setVoiceBusy} t={t} />
   </section>
 }
 
@@ -289,21 +298,6 @@ function formatDuration(ms: number): string {
   const minutes = Math.floor((total % 3600) / 60)
   const seconds = pad2(total % 60)
   return hours > 0 ? `${String(hours)}:${pad2(minutes)}:${seconds}` : `${String(minutes)}:${seconds}`
-}
-
-/**
- * Save one recording through a same-origin link, checking it first so a missing file reports an error instead of opening an error page.
- * @param url - the recording's download URL.
- * @returns an error message, or `undefined` once the browser was handed the download.
- */
-async function saveRecording(url: string): Promise<string | undefined> {
-  const head = await fetch(url, { method: 'HEAD' })
-  if (!head.ok) return `HTTP ${String(head.status)}`
-  const link = document.createElement('a')
-  link.href = url
-  link.download = ''
-  link.click()
-  return undefined
 }
 
 /** This Session's saved recordings, each downloadable as one WAV; reloads whenever a meeting stops. */
@@ -334,58 +328,12 @@ function RecordingsSection({ view, phase, t }: {
         </span>
         <Button variant="outline" size="sm" onClick={() => {
           setNotice(undefined)
-          void saveRecording(view.recordingUrl(recording.meetingId)).then(
-            (failure) => { if (failure !== undefined) setNotice(t('recordingFailed', { message: failure })) },
-            (error: unknown) => { setNotice(t('recordingFailed', { message: error instanceof Error ? error.message : String(error) })) },
-          )
+          void saveRecording(view.recordingUrl(recording.meetingId)).catch((error: unknown) => {
+            setNotice(t('recordingFailed', { message: error instanceof Error ? error.message : String(error) }))
+          })
         }}>{t('recordingDownload')}</Button>
       </div>
     })}
-    {notice !== undefined && <p className={css.muted} role="alert">{notice}</p>}
-  </details>
-}
-
-/** The meeting vocabulary: confirm learned names, add your own, and remove wrong ones. */
-function VocabularySection({ view, phase, t }: {
-  view: Pick<MeetingView, 'vocabulary' | 'saveVocabularyTerm' | 'deleteVocabularyTerm'>
-  phase: MeetingViewState['phase']
-  t: MeetingTabProps['t']
-}): ReactNode {
-  const [terms, setTerms] = useState<readonly MeetingVocabularyTerm[] | undefined>(undefined)
-  const [term, setTerm] = useState('')
-  const [heardAs, setHeardAs] = useState('')
-  const [notice, setNotice] = useState<string | undefined>(undefined)
-  const refresh = useCallback(async () => {
-    try { setTerms(await view.vocabulary()) }
-    catch (error) { setNotice(t('vocabularyFailed', { message: error instanceof Error ? error.message : String(error) })) }
-  }, [t, view])
-  useEffect(() => { void refresh() }, [phase, refresh])
-  const act = (work: Promise<void>): void => {
-    setNotice(undefined)
-    void work.then(refresh, (error: unknown) => { setNotice(t('vocabularyFailed', { message: error instanceof Error ? error.message : String(error) })) })
-  }
-  const confirmed = terms?.filter(item => item.status === 'confirmed').length ?? 0
-  return <details className={css.keys}>
-    <summary className={css.legend}>{t('vocabulary', { count: String(confirmed) })}</summary>
-    <p className={css.muted}>{t('vocabularyHint')}</p>
-    <div className={css.keyRow}>
-      <input className={css.input} aria-label={t('vocabularyTerm')} placeholder={t('vocabularyTerm')} value={term} onChange={(event) => { setTerm(event.target.value) }} />
-      <input className={css.input} aria-label={t('vocabularyHeardAs')} placeholder={t('vocabularyHeardAs')} value={heardAs} onChange={(event) => { setHeardAs(event.target.value) }} />
-      <Button variant="outline" size="sm" disabled={term.trim() === ''} onClick={() => {
-        act(view.saveVocabularyTerm({ term: term.trim(), heardAs: heardAs.split(/[,，]/u).map(alias => alias.trim()).filter(alias => alias !== ''), status: 'confirmed' })
-          .then(() => { setTerm(''); setHeardAs('') }))
-      }}>{t('vocabularyAdd')}</Button>
-    </div>
-    {terms?.length === 0 && <p className={css.muted}>{t('vocabularyEmpty')}</p>}
-    {terms?.map(item => <div key={item.term} className={css.keyRow}>
-      <span className={css.channelName}>{item.term}</span>
-      <span className={item.status === 'confirmed' ? css.ok : css.muted}>{t(item.status === 'confirmed' ? 'vocabularyConfirmed' : 'vocabularyCandidate')}</span>
-      {item.heardAs.length > 0 && <span className={css.muted}>{t('vocabularyWas', { list: item.heardAs.join(', ') })}</span>}
-      {item.status === 'candidate' && <Button variant="outline" size="sm" onClick={() => {
-        act(view.saveVocabularyTerm({ term: item.term, heardAs: item.heardAs, status: 'confirmed' }))
-      }}>{t('vocabularyConfirm')}</Button>}
-      <Button variant="outline" size="sm" onClick={() => { act(view.deleteVocabularyTerm(item.term)) }}>{t('vocabularyDelete')}</Button>
-    </div>)}
     {notice !== undefined && <p className={css.muted} role="alert">{notice}</p>}
   </details>
 }
@@ -402,77 +350,155 @@ function pcm16ToBase64(frames: readonly ArrayBuffer[]): string {
 }
 
 /** Record a short reference clip of the harness user's voice and enroll it for mic-channel verification. */
-function VoiceEnrollSection({ view, browser, providerId, onEnrolled, t }: {
-  view: Pick<MeetingView, 'enrollVoice' | 'voiceEnrolled'>
+function VoiceEnrollSection({ view, browser, providerId, micDevice, status, defaultLanguage, disabled, onEnrolled, onBusy, t }: {
+  view: Pick<MeetingView, 'enrollVoice'>
   browser: () => CaptureBrowser
-  providerId: string
-  onEnrolled: () => void
+  providerId: string | undefined
+  micDevice: string
+  status: VoiceprintStatus | undefined
+  defaultLanguage: VoiceprintLanguage
+  disabled: boolean
+  onEnrolled: (language: VoiceprintLanguage) => void
+  onBusy: (busy: boolean) => void
   t: MeetingTabProps['t']
 }): ReactNode {
-  const [enrolled, setEnrolled] = useState<boolean | undefined>(undefined)
-  const [phase, setPhase] = useState<'idle' | 'recording' | 'saving'>('idle')
+  const [recording, setRecording] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [language, setLanguage] = useState<VoiceprintLanguage>()
+  const [drafts, setDrafts] = useState<Partial<Record<VoiceprintLanguage, readonly ArrayBuffer[] | undefined>>>({})
   const [elapsed, setElapsed] = useState(0)
-  const [notice, setNotice] = useState<string | undefined>(undefined)
+  const [notice, setNotice] = useState<{ language: VoiceprintLanguage; text: string }>()
+  const active = useRef<{ stop?: () => void; finish: () => void } | undefined>(undefined)
+  const voiceLanguageId = useId()
+  const selected = language ?? defaultLanguage
+  const draft = drafts[selected]
+  const enrolled = status?.[selected] === true
+  const count = Number(status?.zh === true) + Number(status?.en === true)
 
-  useEffect(() => {
-    let cancelled = false
-    void view.voiceEnrolled().then((value) => { if (!cancelled) setEnrolled(value) }, () => {})
-    return () => { cancelled = true }
-  }, [view])
+  useEffect(() => () => {
+    const run = active.current
+    active.current = undefined
+    run?.stop?.()
+    run?.finish()
+    if (run) onBusy(false)
+  }, [onBusy])
 
-  const record = useCallback(async () => {
+  async function record(): Promise<void> {
+    if (active.current || saving || disabled || providerId === undefined) return
     setNotice(undefined)
     let media: CaptureBrowser
-    try { media = browser() } catch (error) { setNotice(t('enrollFailed', { message: captureMessage(t, error) })); return }
-    setPhase('recording')
+    try { media = browser() } catch (error) {
+      setNotice({ language: selected, text: t('enrollFailed', { message: captureMessage(t, error) }) })
+      return
+    }
+    setLanguage(selected)
+    setDrafts(previous => ({ ...previous, [selected]: undefined }))
+    setRecording(true)
+    onBusy(true)
     setElapsed(0)
     const chunks: ArrayBuffer[] = []
-    let resolveDone: () => void
-    const done = new Promise<void>((resolve) => { resolveDone = resolve })
-    let running: AudioCapture
+    let resolve!: () => void
+    const promise = new Promise<void>(finish => { resolve = finish })
+    const run: NonNullable<typeof active.current> = { finish: resolve }
+    active.current = run
+    let captureError: unknown
     try {
-      running = await startCapture(media, { kind: 'microphone' }, (frame) => {
+      const running = await startCapture(media, { kind: 'microphone', ...micDevice === '' ? {} : { deviceId: micDevice } }, (frame) => {
+        if (active.current !== run || chunks.length >= ENROLL_FRAME_COUNT) return
         chunks.push(frame)
         if (chunks.length % FRAMES_PER_SECOND === 0) setElapsed(chunks.length / FRAMES_PER_SECOND)
-        if (chunks.length >= ENROLL_FRAME_COUNT) resolveDone()
-      }, () => { resolveDone() })
+        if (chunks.length === ENROLL_FRAME_COUNT) resolve()
+      }, (error) => { captureError = error; resolve() })
+      if (active.current !== run) { running.stop(); return }
+      run.stop = () => running.stop()
+      await promise
+      if (active.current !== run) return
+      if (chunks.length === ENROLL_FRAME_COUNT) setDrafts(previous => ({ ...previous, [selected]: chunks }))
+      else setNotice({ language: selected, text: captureError === undefined
+        ? t('captureEnded', { source: t('mic') })
+        : t('enrollFailed', { message: captureMessage(t, captureError) }) })
     } catch (error) {
-      setPhase('idle')
-      setNotice(t('enrollFailed', { message: captureMessage(t, error) }))
-      return
-    }
-    await done
-    running.stop()
-    if (chunks.length < ENROLL_FRAME_COUNT) {
-      setPhase('idle')
-      setNotice(t('captureEnded', { source: t('mic') }))
-      return
-    }
-    setPhase('saving')
-    try {
-      await view.enrollVoice(providerId, pcm16ToBase64(chunks))
-      setEnrolled(true)
-      onEnrolled()
-      setNotice(t('enrollDone'))
-    } catch (error) {
-      setNotice(t('enrollFailed', { message: captureMessage(t, error) }))
+      if (active.current === run) setNotice({ language: selected, text: t('enrollFailed', { message: captureMessage(t, error) }) })
     } finally {
-      setPhase('idle')
+      if (active.current === run) {
+        active.current = undefined
+        run.stop?.()
+        setRecording(false)
+        onBusy(false)
+      }
     }
-  }, [browser, providerId, onEnrolled, t, view])
+  }
 
-  return <details className={css.keys} open>
-    <summary className={css.legend}>{t('enrollTitle')}</summary>
-    <p className={css.muted}>{t('headphonesHint')}</p>
-    {enrolled !== undefined && <p className={enrolled ? css.ok : css.muted}>{enrolled ? t('enrolled') : t('notEnrolled')}</p>}
-    <p className={css.muted}>{t('enrollPrompt')}</p>
-    <blockquote className={css.enrollScript}>{t('enrollScript')}</blockquote>
-    <Button variant="outline" size="sm" disabled={phase !== 'idle'} onClick={() => { void record() }}>
-      {phase === 'recording'
-        ? t('enrollRecording', { seconds: String(elapsed), total: String(ENROLL_SECONDS) })
-        : phase === 'saving' ? t('enrollSaving') : enrolled === true ? t('enrollAgain') : t('enrollButton')}
-    </Button>
-    {notice !== undefined && <p className={css.muted} role="status">{notice}</p>}
+  function cancel(): void {
+    const run = active.current
+    if (!run) return
+    active.current = undefined
+    run.stop?.()
+    run.finish()
+    setRecording(false)
+    onBusy(false)
+  }
+
+  async function save(): Promise<void> {
+    if (!draft || saving || disabled || providerId === undefined) return
+    setNotice(undefined)
+    setSaving(true)
+    onBusy(true)
+    try {
+      await view.enrollVoice(providerId, pcm16ToBase64(draft), selected)
+      setDrafts(previous => ({ ...previous, [selected]: undefined }))
+      onEnrolled(selected)
+      setNotice({ language: selected, text: t(enrolled ? 'enrollReplaced' : 'enrollDone') })
+    } catch (error) {
+      setNotice({ language: selected, text: t('enrollFailed', { message: captureMessage(t, error) }) })
+    } finally {
+      setSaving(false)
+      onBusy(false)
+    }
+  }
+
+  return <details className={css.keys}>
+    <summary className={css.legend}>{t('myVoiceprint')}{count > 0 && <span className={css.voiceCount}>{t('voiceSampleCount', { count })}</span>}</summary>
+    {status === undefined && <p className={css.muted}>{t('voiceChecking')}</p>}
+    {providerId === undefined ? <p className={css.muted}>{t('enrollUnavailable')}</p> : <>
+      <div className={css.voicePanel}>
+        <p className={css.voiceHint}>{t('voiceSampleIntro')}</p>
+        <div className={css.voiceLanguages} role="group" aria-label={t('voiceSampleGroup')}>
+          {(['zh', 'en'] as const).map(sample => {
+            const label = t(sample === 'zh' ? 'voiceSampleZh' : 'voiceSampleEn')
+            const statusId = `${voiceLanguageId}-${sample}`
+            return <button key={sample} type="button" className={css.voiceLanguage} aria-label={label}
+              aria-describedby={status === undefined ? undefined : statusId} aria-pressed={selected === sample}
+              disabled={recording || saving} onClick={() => setLanguage(sample)}>
+              <span>{label}</span>
+              {status !== undefined && <small id={statusId} data-recorded={status[sample]}>
+                {t(status[sample] ? 'voiceSampleReady' : 'voiceSampleMissing')}
+              </small>}
+            </button>
+          })}
+        </div>
+        {status?.legacy && count < 2 && <p className={css.voiceHint}>{t('voiceLegacySample')}</p>}
+        {disabled && <p className={css.voiceHint}>{t('enrollAfterMeeting')}</p>}
+        {draft ? <p role="status" className={css.voiceHint}>{t(enrolled ? 'enrollReadyReplace' : 'enrollReady')}</p> : <>
+          <p className={css.voiceHint}>{t('enrollPrompt', { seconds: String(ENROLL_SECONDS) })}</p>
+          <blockquote className={css.enrollScript} lang={selected === 'zh' ? 'zh-CN' : 'en'}>
+            {t(selected === 'zh' ? 'enrollScriptZh' : 'enrollScriptEn')}
+          </blockquote>
+        </>}
+        {recording && <progress className={css.voiceProgress} value={elapsed} max={ENROLL_SECONDS} aria-label={t('voiceRecordingProgress')} />}
+        <div className={css.actions}>
+          <Button variant="outline" size="sm" disabled={disabled || recording || saving} onClick={() => { void record() }}>
+            {recording ? t('enrollRecording', { seconds: String(elapsed), total: String(ENROLL_SECONDS) })
+              : enrolled || draft ? t('enrollAgain') : t('enrollButton')}
+          </Button>
+          {recording && <Button variant="outline" size="sm" onClick={cancel}>{t('enrollCancel')}</Button>}
+          {draft && <Button variant="primary" size="sm" disabled={disabled || saving} onClick={() => { void save() }}>
+            {t(saving ? 'enrollSaving' : 'enrollSave')}
+          </Button>}
+        </div>
+        {notice?.language === selected && <p className={css.voiceHint} role="status">{notice.text}</p>}
+      </div>
+    </>}
   </details>
 }
 
@@ -480,44 +506,4 @@ function uplinkKey(phase: MeetingViewState['uplinks'][MeetingSource]): 'uplinkCo
   if (phase === 'open') return 'uplinkOpen'
   if (phase === 'closed') return 'uplinkClosed'
   return 'uplinkConnecting'
-}
-
-/** Per-provider key status and a one-way field to store a key through the credentials domain. */
-function KeySection({ providers, credentials, t }: {
-  providers: readonly { readonly id: string; readonly label: string; readonly credentialRef: string }[]
-  credentials: MeetingTabInjected['credentials']
-  t: MeetingTabProps['t']
-}): ReactNode {
-  const [states, setStates] = useState<Record<string, CredentialState | undefined>>({})
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [notice, setNotice] = useState<string | undefined>(undefined)
-  const refs = useMemo(() => providers.map(item => item.credentialRef), [providers])
-  const refresh = useCallback(async () => {
-    const entries = await Promise.all(refs.map(async ref => [ref, await credentials.describe(ref)] as const))
-    setStates(Object.fromEntries(entries))
-  }, [credentials, refs])
-  useEffect(() => { void refresh() }, [refresh])
-  if (providers.length === 0) return null
-  return <details className={css.keys}>
-    <summary className={css.legend}>{t('keys')}</summary>
-    {providers.map((item) => {
-      const current = states[item.credentialRef]
-      const draft = drafts[item.credentialRef] ?? ''
-      return <div key={item.id} className={css.keyRow}>
-        <span className={css.channelName}>{item.label}</span>
-        <span className={current?.configured === true ? css.ok : css.muted}>{current?.configured === true ? t('keyConfigured') : t('keyMissing')}</span>
-        <input className={css.input} type="password" autoComplete="off" placeholder={t('keyPlaceholder', { ref: item.credentialRef })} value={draft}
-          disabled={current?.writable === false}
-          onChange={(event) => { setDrafts(all => ({ ...all, [item.credentialRef]: event.target.value })) }} />
-        <Button variant="outline" size="sm" disabled={draft.trim() === '' || current?.writable === false} onClick={() => {
-          void credentials.store(item.credentialRef, draft.trim()).then(async (failure) => {
-            setNotice(failure === undefined ? t('keySaved') : t('keyFailed', { message: failure }))
-            if (failure === undefined) setDrafts(all => ({ ...all, [item.credentialRef]: '' }))
-            await refresh()
-          })
-        }}>{t('keySave')}</Button>
-      </div>
-    })}
-    {notice !== undefined && <p className={css.muted} role="status">{notice}</p>}
-  </details>
 }

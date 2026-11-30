@@ -18,13 +18,15 @@ export interface CaptureBrowser {
   readonly createContext: () => AudioContext
   /** Present only when the desktop host supplies its audio-only bridge. */
   readonly nativeAudio?: NativeAudio
+  /** The desktop shell is present but its audio bridge did not load. */
+  readonly nativeAudioMissing?: boolean
 }
 
 /** Desktop-owned device access; keys, ASR and meeting state never cross this interface. */
 interface NativeAudio {
   readonly version: 1
   /** Start a system-default source and return its idempotent stop handle. */
-  start(source: 'microphone' | 'system', onFrame: (pcm: ArrayBuffer) => void, onEnded: () => void): Promise<{ stop(): void }>
+  start(source: 'microphone' | 'system', onFrame: (pcm: ArrayBuffer) => void, onEnded: (error?: unknown) => void): Promise<{ stop(): void }>
 }
 
 /** One running capture. */
@@ -35,15 +37,30 @@ export interface AudioCapture {
   stop(): void
 }
 
-/** Why a capture could not start; the UI translates the code. */
+type NativePermission = 'system-audio-permission' | 'screen-recording-permission' | 'microphone-permission'
+
+/** Why a capture failed; the UI translates the code. */
 export class CaptureError extends Error {
   /**
-   * @param code - `permission` (denied or dismissed), `noAudio` (display share without audio), `unavailable` (API missing).
-   * @param cause - browser error.
+   * @param code - capture failure or the specific desktop permission needed.
+   * @param cause - underlying browser or desktop error.
    */
-  constructor(readonly code: 'permission' | 'noAudio' | 'unavailable', cause?: unknown) {
+  constructor(readonly code: 'permission' | 'noAudio' | 'unavailable' | 'desktop-audio-unavailable' | NativePermission, cause?: unknown) {
     super(code, cause === undefined ? undefined : { cause })
     this.name = 'CaptureError'
+  }
+}
+
+function nativeCaptureError(error: unknown): unknown {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  const code = /^\[([a-z-]+)\]/u.exec(message)?.[1]
+  switch (code) {
+    case 'system-audio-permission':
+    case 'screen-recording-permission':
+    case 'microphone-permission':
+      return new CaptureError(code, error)
+    default:
+      return error
   }
 }
 
@@ -59,9 +76,11 @@ export interface InputDevice {
  * @throws {CaptureError} `unavailable` when the page exposes no media devices.
  */
 export function pageBrowser(): CaptureBrowser {
-  const nativeAudio = (globalThis as { dshDesktopAudio?: NativeAudio }).dshDesktopAudio
+  const desktop = globalThis as { dshDesktopAudio?: NativeAudio; __TAURI_INTERNALS__?: { invoke?: unknown } }
+  const nativeAudio = desktop.dshDesktopAudio
+  const nativeAudioMissing = nativeAudio === undefined && typeof desktop.__TAURI_INTERNALS__?.invoke === 'function'
   const mediaDevices = (globalThis as { navigator?: { mediaDevices?: CaptureBrowser['mediaDevices'] } }).navigator?.mediaDevices
-  if (mediaDevices === undefined && nativeAudio === undefined) throw new CaptureError('unavailable')
+  if (mediaDevices === undefined && nativeAudio === undefined && !nativeAudioMissing) throw new CaptureError('unavailable')
   return {
     mediaDevices: mediaDevices ?? {
       enumerateDevices: () => Promise.resolve([]),
@@ -70,6 +89,7 @@ export function pageBrowser(): CaptureBrowser {
     },
     createContext: () => new AudioContext({ sampleRate: 16_000 }),
     ...nativeAudio === undefined ? {} : { nativeAudio },
+    ...nativeAudioMissing ? { nativeAudioMissing } : {},
   }
 }
 
@@ -88,6 +108,7 @@ export async function listInputDevices(browser: CaptureBrowser): Promise<InputDe
 async function openStream(browser: CaptureBrowser, source: CaptureSource): Promise<MediaStream> {
   try {
     if (source.kind === 'display') {
+      if (typeof browser.mediaDevices.getDisplayMedia !== 'function') throw new CaptureError('unavailable')
       const stream = await browser.mediaDevices.getDisplayMedia({ video: true, audio: true })
       if (stream.getAudioTracks().length === 0) {
         for (const track of stream.getTracks()) track.stop()
@@ -95,6 +116,7 @@ async function openStream(browser: CaptureBrowser, source: CaptureSource): Promi
       }
       return stream
     }
+    if (typeof browser.mediaDevices.getUserMedia !== 'function') throw new CaptureError('unavailable')
     const microphone = source.kind === 'microphone'
     return await browser.mediaDevices.getUserMedia({
       audio: {
@@ -116,24 +138,33 @@ async function openStream(browser: CaptureBrowser, source: CaptureSource): Promi
  * @param browser - media services.
  * @param source - what to capture.
  * @param onFrame - receives each frame's transferred buffer.
- * @param onEnded - called once when the browser ends the capture (the user stopped sharing or unplugged the device).
+ * @param onEnded - called once when capture ends, with the desktop failure if available.
  * @returns the running capture.
  */
 export async function startCapture(
   browser: CaptureBrowser,
   source: CaptureSource,
   onFrame: (pcm16: ArrayBuffer) => void,
-  onEnded: () => void,
+  onEnded: (error?: unknown) => void,
 ): Promise<AudioCapture> {
+  if (source.kind === 'display' && browser.nativeAudioMissing) throw new CaptureError('desktop-audio-unavailable')
   if (browser.nativeAudio !== undefined && (source.kind === 'display' || (source.kind === 'microphone' && source.deviceId === undefined))) {
     const level = createSnapshotStore(0)
     let stopped = false
-    const running = await browser.nativeAudio.start(source.kind === 'display' ? 'system' : 'microphone', (frame) => {
-      if (stopped) return
-      level.set(rms(new Int16Array(frame)))
-      onFrame(frame)
-    }, () => { if (!stopped) { stopped = true; onEnded() } })
-    return { level, stop: () => { if (!stopped) { stopped = true; running.stop() } } }
+    try {
+      const running = await browser.nativeAudio.start(source.kind === 'display' ? 'system' : 'microphone', (frame) => {
+        if (stopped) return
+        level.set(rms(new Int16Array(frame)))
+        onFrame(frame)
+      }, (error) => {
+        if (stopped) return
+        stopped = true
+        onEnded(nativeCaptureError(error))
+      })
+      return { level, stop: () => { if (!stopped) { stopped = true; running.stop() } } }
+    } catch (error) {
+      throw nativeCaptureError(error)
+    }
   }
   const stream = await openStream(browser, source)
   const level = createSnapshotStore(0)

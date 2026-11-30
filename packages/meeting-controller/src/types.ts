@@ -48,34 +48,42 @@ export interface MeetingSources {
   readonly others: boolean
 }
 
+/** Reference languages supported by the meeting enrollment UI. */
+export type VoiceprintLanguage = 'zh' | 'en'
+export type VoiceprintSample = VoiceprintLanguage | 'legacy'
+/** Presence only; samples and their embeddings stay on the Host. */
+export type VoiceprintStatus = Readonly<Record<VoiceprintSample, boolean>>
+
 /** What the browser sends to enroll (or re-enroll) the harness user's voice for mic-channel verification. */
 export interface EnrollVoiceRequest {
   /** Registered voiceprint provider id (for example `camplusplus`) to enroll with. */
   readonly providerId: string
   /** Reference clip, mono 16 kHz signed 16-bit little-endian PCM, base64-encoded. */
   readonly clip: string
+  /** A language-specific reference. Older callers can still save a shared sample. */
+  readonly language?: VoiceprintLanguage
 }
 
 /** What the browser asks when it starts a meeting. */
 export interface MeetingStartRequest {
   /** Registered ASR provider id. */
   readonly provider: string
-  /** BCP-47 primary language hint; omission lets the provider detect it. */
+  /** A language offered by the provider, or `auto`; omission selects the deployment default. */
   readonly language?: string
   readonly sources: MeetingSources
   /** Legacy capture hint; headphones never establish speaker identity. */
   readonly headphonesDetected?: boolean
-  /** Provider id preferred for live window re-transcription and the automatic one at stop; omission uses the deployment's `refineProvider`. */
-  readonly refineProvider?: string
+  /** Provider for automatic re-transcription. Omit to use the deployment default, or pass null to skip it. */
+  readonly refineProvider?: string | null
 }
 
-/** One vocabulary term as the panel lists it. */
+/** One term from the shared meeting vocabulary. */
 export interface MeetingVocabularyTerm {
   readonly term: string
   readonly heardAs: readonly string[]
-  /** `confirmed` terms are favoured by speech recognition; `candidate` terms only guide correction. */
+  /** `confirmed` terms can guide speech recognition; `candidate` terms guide text correction. */
   readonly status: 'candidate' | 'confirmed'
-  /** `user` terms were added or confirmed in the panel. */
+  /** `user` terms were added or confirmed in the dictionary. */
   readonly source: 'auto' | 'user'
   /** Meetings the term was learned in. */
   readonly meetings: number
@@ -138,7 +146,14 @@ export interface MeetingRecordingInfo {
 /** Providers and defaults the browser offers when starting a meeting. */
 export interface MeetingEnvironment {
   /** Registered providers; `fileLabel` marks the ones that can re-transcribe a finished recording. */
-  readonly providers: readonly { readonly id: string; readonly label: string; readonly fileLabel?: string; readonly credentialRef: string }[]
+  readonly providers: readonly {
+    readonly id: string
+    readonly label: string
+    readonly fileLabel?: string
+    readonly credentialRef: string
+    readonly languages?: readonly string[]
+    readonly fileLanguages?: readonly string[]
+  }[]
   readonly defaultProvider: string
   /** Re-transcription provider used when the browser names none; absent when no mounted provider transcribes files. */
   readonly refineProvider?: string
@@ -152,6 +167,11 @@ export type MeetingFrame =
   | { readonly type: 'snapshot'; readonly sequence: number; readonly info: MeetingInfo | null; readonly partials: readonly MeetingPartial[] }
   | { readonly type: 'partial'; readonly sequence: number; readonly partial: MeetingPartial }
   | { readonly type: 'state'; readonly sequence: number; readonly info: MeetingInfo }
+
+export type MeetingSummary =
+  | { readonly status: 'pending' }
+  | { readonly status: 'complete'; readonly text: string }
+  | { readonly status: 'failed'; readonly error: string; readonly interrupted?: true }
 
 /** One meeting folded from the Session log. */
 export interface MeetingRecord {
@@ -168,6 +188,7 @@ export interface MeetingRecord {
   readonly refinedUntilMs?: number
   /** Label of the provider whose whole-recording transcript replaced the live segments; absent until a refinement completes. */
   readonly refinedBy?: string
+  readonly summary?: MeetingSummary
   readonly segments: readonly { readonly speaker: string; readonly text: string; readonly startMs: number; readonly endMs: number }[]
 }
 
@@ -186,6 +207,8 @@ export interface MeetingProjection {
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
+    'meeting/summary': { meetingId: MeetingId; summary: MeetingSummary }
+    'meeting/deleted': { meetingId: MeetingId }
     /** A meeting recording began in this Session with the provider, language, and channels the user chose; `time` is when it began. */
     'meeting/start': {
       meetingId: MeetingId

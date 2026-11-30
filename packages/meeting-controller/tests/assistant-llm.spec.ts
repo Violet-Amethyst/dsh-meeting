@@ -9,7 +9,10 @@ import { defaultReplyPreferences } from '../src/assistant-preferences.ts'
 import type { AssistantModelSelection, AssistantProjectionState } from '../src/assistant-data.ts'
 
 const note = { text: 'Project Alpha ships in October.', version: 1, coveredSeq: 1, pinned: false }
-const policy = { requestTimeoutMs: 1000, maxInputChars: 10000, maxOutputTokens: 500, maxOutputChars: 2000 }
+const policy = {
+  requestTimeoutMs: 1000, maxInputChars: 10000, maxOutputTokens: 500, maxOutputChars: 2000,
+  maxTechnicalOutputTokens: 4000, trackReasoningEffort: 'inherit', escalationReasoningEffort: 'high', answerReasoningEffort: 'inherit',
+}
 
 function fixture(output: string, reason = 'stop', effort?: string, assistantDefault?: AssistantModelSelection) {
   const append = vi.fn<(type: string, data: { input: string }) => void>()
@@ -54,7 +57,7 @@ it('skips a summarizer call when no new source exists', async () => {
 
 it('validates tracker JSON rather than treating malformed output as a question', async () => {
   const good = fixture('{"action":"answer","question":"What is the budget?"}')
-  expect(await good.model.track([], '', new AbortController().signal)).toEqual({ action: 'answer', question: 'What is the budget?' })
+  expect(await good.model.track([], '', new AbortController().signal)).toEqual({ action: 'answer', question: 'What is the budget?', kind: 'general' })
   const bad = fixture('Maybe answer this')
   await expect(bad.model.track([], '', new AbortController().signal)).rejects.toThrow()
 })
@@ -85,7 +88,7 @@ it('passes the selected low reasoning effort to both auxiliary stages and logs i
   expect(answer.calls[0]).toMatchObject({ reasoningEffort: 'off' })
   expect(answer.calls[0]?.system).toContain('Do not respond with a counter-question')
   expect(answer.calls[0]?.system).toContain('Speak AS the user in first person')
-  expect(answer.calls[0]?.system).toContain('Match the language of the latest OTHER speaker')
+  expect(answer.calls[0]?.system).toContain('match the language of the question the caller asked')
   expect(answer.calls[0]?.system).toContain('no "you should"')
 })
 

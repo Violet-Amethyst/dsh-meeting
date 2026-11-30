@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import MeetingController from '../../packages/meeting-controller/src/index.ts'
 import { parseByteRange } from '../../packages/meeting-controller/src/recorder.ts'
-import { playbackTimeline, sentenceIndexAt, transcriptRows } from '../../packages/ui-meeting/src/client/meeting-turn-model.ts'
+import { assistTimeline, playbackTimeline, sentenceIndexAt, transcriptRows } from '../../packages/ui-meeting/src/client/meeting-turn-model.ts'
+import type { MeetingId } from '../../packages/meeting-controller/src/types.ts'
 
 const segment = (seq: number, speaker: string, startMs: number, endMs: number, text: string, source = 'others') => ({ seq, source, speaker, startMs, endMs, text }) as any
 
@@ -53,12 +54,33 @@ test('the recording route serves ranges for seeking and plays inline on request'
 
 test('a row keeps each sentence with its own times, and splits on speaker, channel or a long gap', () => {
   const rows = transcriptRows([
-    segment(1, 'S1', 0, 900, 'one'), segment(2, 'S1', 1000, 1900, 'two'),
-    segment(3, 'S1', 5000, 5900, 'gap'), segment(4, 'S2', 6000, 6900, 'other'),
-    segment(5, 'me', 7000, 7900, 'mine', 'mic'),
+    segment(1, 'S1', 0, 900, 'One.'), segment(2, 'S1', 8800, 9700, 'Two.'),
+    segment(3, 'S1', 18_000, 18_900, 'After a pause'), segment(4, 'S2', 19_000, 19_900, 'Different speaker'),
+    segment(5, 'S2', 20_000, 20_900, 'Different channel', 'mic'),
   ])
-  assert.deepEqual(rows.map(row => [row.speaker, row.startMs, row.endMs, row.text]), [['S1', 0, 1900, 'one two'], ['S1', 5000, 5900, 'gap'], ['S2', 6000, 6900, 'other'], ['me', 7000, 7900, 'mine']])
-  assert.deepEqual(rows[0]?.parts.map(part => [part.key, part.startMs, part.endMs, part.text]), [['1', 0, 900, 'one'], ['2', 1000, 1900, 'two']])
+  assert.deepEqual(rows.map(row => row.text), ['One. Two.', 'After a pause', 'Different speaker', 'Different channel'])
+  assert.deepEqual(rows[0]?.parts.map(part => [part.key, part.startMs, part.endMs, part.text]), [['1', 0, 900, 'One.'], ['2', 8800, 9700, 'Two.']])
+})
+
+test('Assist groups one speaker through a sentence continuation and preserves reply order', () => {
+  const meetingId = 'm1' as MeetingId
+  const segments = [
+    segment(1, 'S1', 100, 200, '如果下个月搬家，'),
+    segment(2, 'S1', 10_000, 10_500, '还能保留折扣吗？'),
+    segment(3, 'S1', 11_000, 11_500, '新地址也适用吗？'),
+    segment(4, 'S2', 12_000, 12_500, '我来确认一下。'),
+    segment(5, 'unknown', 12_600, 12_700, '未知说话人一'),
+    segment(6, 'unknown', 12_800, 12_900, '未知说话人二'),
+  ]
+  const timeline = assistTimeline({ meetings: [{ meetingId, startedAt: 1000, provider: 'test', providerLabel: 'Test', segments }] }, [
+    { kind: 'suggestion', id: 'reply', meetingId, createdAt: 11_800, text: 'Private reply', sourceTurnIds: [`${meetingId}:1`], mode: 'instant', status: 'complete' },
+  ])
+  assert.deepEqual(timeline.map(item => item.kind === 'human' ? item.group.text : item.text), [
+    '如果下个月搬家，还能保留折扣吗？', 'Private reply', '新地址也适用吗？', '我来确认一下。', '未知说话人一', '未知说话人二',
+  ])
+  const first = timeline[0]
+  assert.ok(first?.kind === 'human')
+  assert.equal(first.group.segments[1], segments[1])
 })
 
 test('the sentence playing is the last one begun, including during a gap', () => {
