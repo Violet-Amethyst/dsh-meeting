@@ -16,7 +16,7 @@ A DeepSeek Harness plugin for live meeting transcription, speaker labels, in-mee
 dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
 ```
 
-首次从命令行安装后，重新启动当前 DSH 配置，从侧边栏打开「会议模式」。首发预览在 DSH Web 的 `0.2.2-rc.5` 和 `0.2.3-alpha.3` 上验证。[安装包和版本说明](https://github.com/Violet-Amethyst/dsh-meeting/releases/tag/v0.8.0)
+首次从命令行安装后，重新启动当前 DSH 配置，从侧边栏打开「会议模式」。首发预览请使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[安装包和版本说明](https://github.com/Violet-Amethyst/dsh-meeting/releases/tag/v0.8.0)
 
 ## 第一次开会
 
