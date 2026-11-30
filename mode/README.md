@@ -1,4 +1,4 @@
-# MinuteCue · 会议助手
+# Meeting Crew · 会议助手
 
 在 DeepSeek Harness 中实时转写会议、按说话人整理发言、查看回复建议，并生成会议纪要。
 

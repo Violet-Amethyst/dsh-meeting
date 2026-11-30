@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/minutecue-cover.png" alt="MinuteCue · AI 会议助手，适用于 DeepSeek Harness">
+  <img src="docs/assets/meeting-crew-cover.png" alt="Meeting Crew · AI 会议助手，适用于 DeepSeek Harness">
 </h1>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 ## 安装
 
-使用 DeepSeek Harness 的 `dsh` 命令，将 MinuteCue 安装到 Web 配置。
+使用 DeepSeek Harness 的 `dsh` 命令，将 Meeting Crew 安装到 Web 配置。
 
 ```sh
 dsh plugin --profile web add https://github.com/Violet-Amethyst/dsh-meeting/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
