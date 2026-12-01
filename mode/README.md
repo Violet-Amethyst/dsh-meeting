@@ -2,9 +2,11 @@
 
 ![Meeting Crew 会议助手宣传插画](assets/screenshots/meeting-crew-market-cover.jpg)
 
+`简体中文 / English` · `会议助手` · `实时转写` · `说话人区分` · `会议纪要`
+
 项目同步、产品评审或访谈时，Meeting Crew 把发言实时整理成带时间戳的转写。遇到需要追问的地方，可以一边看转写，一边向 AI 提问。散会后可以回看纪要，也可以导出录音和逐字记录。
 
-[安装与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0) · [首次配置图解](https://github.com/Violet-Amethyst/meeting-crew#首次配置) · [English](README.en.md)
+[安装与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.1) · [首次配置图解](https://github.com/Violet-Amethyst/meeting-crew#首次配置) · [English](README.en.md)
 
 ## 从开会到回看
 
@@ -17,6 +19,10 @@
 ![会议模式分屏示例，上屏展示按说话人分色的转写，下屏可向 AI 提问](assets/screenshots/meeting-split.png)
 
 *界面截图使用虚构会议内容。* [完整转写界面](assets/screenshots/meeting-transcript.png) · [会议纪要](assets/screenshots/meeting-summary.png) · [语音服务配置](assets/screenshots/provider-setup.png)
+
+## 中英文支持
+
+插件界面跟随 DeepSeek Harness 的显示语言。在会议控制中，可以为转写另选「中文」或「英语」，可选项取决于语音服务。新生成的纪要跟随所选会议语种。选择「自动」时，纪要依据转写中的主要语种生成中文或英文。
 
 ## 首次配置
 
@@ -40,10 +46,10 @@
 
 ## 安装与卸载
 
-使用 DeepSeek Harness 的 `dsh` 命令。公开预览版 0.8.0 建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。清单声明 DSH 范围 `>=0.2.1-rc.2 <0.3.0`，宿主升级后应按下文重新验证。插件包已包含构建产物。
+使用 DeepSeek Harness 的 `dsh` 命令。公开预览版建议使用 DSH Web `0.2.2-rc.5`。上一版在 `0.2.3-alpha.3` 验证了安装和会议入口。清单声明 DSH 范围 `>=0.2.1-rc.2 <0.3.0`，宿主升级后应按下文重新验证。插件包已包含构建产物。
 
 ```sh
-dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.1/dsh-meeting-mode-0.8.1.tgz
 ```
 
 在 `mode/` 中运行 `node scripts/pack.mjs` 可在 `dist/` 生成本地安装包。Tauri 应用和 DSH Web 使用 `web` profile。安装时 pnpm 可能提示缺少由宿主提供的依赖。可从 DSH 的「插件」页停用或重新启用，宿主提示重启时按提示重启。卸载命令：

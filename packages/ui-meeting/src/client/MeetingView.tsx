@@ -10,6 +10,7 @@ import css from './meeting.module.css'
 import { transcriptRows, type TranscriptRow } from './meeting-turn-model.ts'
 import { MeetingPlayerBar, useMeetingPlayer, type MeetingPlayer, type RecordingSource } from './MeetingPlayer.tsx'
 import { speakerColorClass } from './speaker-color.ts'
+import { speakerLabel } from './speaker-label.ts'
 import { requestDownload, saveRecording } from './meeting-download.ts'
 
 export { transcriptRows, type TranscriptRow } from './meeting-turn-model.ts'
@@ -36,16 +37,12 @@ export function formatClock(ms: number): string {
   return hours > 0 ? `${String(hours)}:${pad(minutes)}:${pad(seconds % 60)}` : `${String(minutes)}:${pad(seconds % 60)}`
 }
 
-function speakerLabel(speaker: string, me: string): string {
-  return speaker === 'me' ? me : speaker.replace(/^S(\d+)$/, 'Speaker $1')
-}
-
-function saveTranscript(rows: readonly TranscriptRow[], startedAt: number, me: string): void {
+function saveTranscript(rows: readonly TranscriptRow[], startedAt: number, t: MeetingViewProps['t']): void {
   const when = new Date(startedAt)
   const date = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`
   const time = `${pad(when.getHours())}${pad(when.getMinutes())}${pad(when.getSeconds())}`
   const lines = rows.filter(row => row.text.trim())
-    .map(row => `[${formatClock(row.startMs)}] ${speakerLabel(row.speaker, me)}  ${row.text.trim()}`)
+    .map(row => `[${formatClock(row.startMs)}] ${speakerLabel(row.speaker, t)}  ${row.text.trim()}`)
   const url = URL.createObjectURL(new Blob([lines.join('\n\n'), '\n'], { type: 'text/plain;charset=utf-8' }))
   try { requestDownload(url, `meeting-${date}-${time}-transcript.txt`) }
   finally { setTimeout(() => URL.revokeObjectURL(url), 30_000) }
@@ -77,7 +74,7 @@ export function MeetingView({ useTranscript, useMeetingState, onRefine, recordin
     {snapshot.meetings.map(meeting => <MeetingBlock key={meeting.meetingId} meeting={meeting} live={meeting.meetingId === activeId} player={player} t={t}
       {...recordings === undefined ? {} : { recordings }} {...onRefine === undefined ? {} : { onRefine }}>
       {meeting.meetingId === activeId && live.partials.map(partial => <p key={partial.source} className={css.rowPartial}>
-        <span className={[css.speaker, speakerColorClass(partial.speaker)].join(' ')}>{speakerLabel(partial.speaker, t('me'))}</span>
+        <span className={[css.speaker, speakerColorClass(partial.speaker)].join(' ')}>{speakerLabel(partial.speaker, t)}</span>
         <span className={css.text}>{partial.text}</span>
       </p>)}
     </MeetingBlock>)}
@@ -125,7 +122,7 @@ function MeetingBlock({ meeting, live, player, children, onRefine, recordings, t
           })
         }}>{t('downloadRecording')}</button>}
         {hasTranscript && <button type="button" className={css.playMeeting} onClick={() => {
-          saveTranscript(rows, meeting.startedAt, t('me'))
+          saveTranscript(rows, meeting.startedAt, t)
         }}>{t('downloadTranscript')}</button>}
       </div>}
       {downloadError !== undefined && <p className={css.playerError} role="alert">{t('recordingFailed', { message: downloadError })}</p>}
@@ -134,7 +131,7 @@ function MeetingBlock({ meeting, live, player, children, onRefine, recordings, t
       {playable
         ? <button type="button" className={css.clockButton} aria-label={t('playerPlayFrom', { time: formatClock(row.startMs) })} onClick={() => { player.playFrom(meeting.meetingId, row.startMs) }}>{formatClock(row.startMs)}</button>
         : <span className={css.clock}>{formatClock(row.startMs)}</span>}
-      <span className={[css.speaker, speakerColorClass(row.speaker)].join(' ')}>{speakerLabel(row.speaker, t('me'))}</span>
+      <span className={[css.speaker, speakerColorClass(row.speaker)].join(' ')}>{speakerLabel(row.speaker, t)}</span>
       <span className={css.text}>{row.parts.map((part, index) => <Fragment key={part.key}>
         {index > 0 && speechTextSeparator(row.parts[index - 1]?.text ?? '', part.text)}
         <span

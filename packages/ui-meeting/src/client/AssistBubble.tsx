@@ -4,14 +4,14 @@ import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MeetingTurnItem, AssistantSuggestionItem, AssistantObservationItem } from './assist-contract.ts'
 import { speakerColorClass } from './speaker-color.ts'
+import { speakerLabel } from './speaker-label.ts'
 import css from './assist.module.css'
 
 /** @param props - a grouped human turn and copy. @returns a left-aligned human bubble, including the user. */
 export function AssistHumanBubble({ item, t }: PropsLocale<'meeting'> & { item: MeetingTurnItem }) {
   const { speaker } = item.group.segments[0]
-  const label = speaker === 'me' ? t('me') : speaker.replace(/^S(\d+)$/, 'Speaker $1') || t('assistUnknown')
   return <article className={`${css.human} ${speakerColorClass(speaker)}`} data-assist-side="human" data-assist-speaker={speaker === 'me' ? 'me' : 'other'} data-assist-id={item.id}>
-    <header><strong>{label}</strong>
+    <header><strong>{speakerLabel(speaker, t)}</strong>
       <time dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleTimeString()}</time></header>
     <p>{item.group.text}</p>
   </article>

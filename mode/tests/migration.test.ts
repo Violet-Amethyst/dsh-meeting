@@ -5,6 +5,8 @@ import {meetingProjection} from '../../packages/meeting-controller/src/projectio
 import {assistantProjection} from '../../packages/meeting-controller/src/assistant-projection.ts'
 import {meetingDefinition, MeetingSnapshotBuilder} from '../../packages/ui-meeting/src/client/meeting-definitions.ts'
 import {summarizeMeeting} from '../../packages/meeting-controller/src/meeting-summary.ts'
+import {en,zh} from '../../packages/ui-meeting/src/client/locales.ts'
+import {speakerLabel} from '../../packages/ui-meeting/src/client/speaker-label.ts'
 const source=[
  {type:'meeting/start',seq:0,time:100,data:{meetingId:'m1',provider:'test',providerLabel:'Test'}},
  {type:'meeting/segment',seq:1,time:200,data:{meetingId:'m1',source:'mic',speaker:'me',text:'Test transcript',startMs:0,endMs:100}},
@@ -88,6 +90,22 @@ test('the DeepSeek summary receives the full transcript in order and rejects a p
  assert.equal(await summarizeMeeting(fake('stop'),agent,meeting,config,signal),'## 决议\n- 周一交付')
  const request = requests[0]
  assert.equal(request.provider,'deepseek-official')
+ assert.match(request.system,/predominant language of the transcript/)
  assert.match(JSON.parse(request.messages[0].content[0].text).transcript,/0:00:01.*Review[\s\S]*0:00:04.*Agree/)
+ await summarizeMeeting(fake('stop'),agent,{...meeting,language:'en'},config,signal)
+ assert.match(requests.at(-1).system,/in English.*Action items/)
+ await summarizeMeeting(fake('stop'),agent,{...meeting,language:'zh'},config,signal)
+ assert.match(requests.at(-1).system,/in Simplified Chinese.*后续行动/)
+ await summarizeMeeting(fake('stop'),agent,{...meeting,language:'auto'},config,signal)
+ assert.match(requests.at(-1).system,/predominant language of the transcript/)
  await assert.rejects(summarizeMeeting(fake('length'),agent,meeting,config,signal),/length/)
+})
+
+test('speaker labels follow the interface language while preserving names', () => {
+ const translate = dictionary => (key, values) => dictionary[key].replace('{number}', values?.number)
+ assert.equal(speakerLabel('S2',translate(en)),'Speaker 2')
+ assert.equal(speakerLabel('S2',translate(zh)),'说话人 2')
+ assert.equal(speakerLabel('me',translate(zh)),'我')
+ assert.equal(speakerLabel('unknown',translate(zh)),'未知发言人')
+ assert.equal(speakerLabel('Taylor',translate(zh)),'Taylor')
 })

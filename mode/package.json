@@ -1,7 +1,16 @@
 {
   "name": "dsh-meeting-mode",
-  "version": "0.8.0",
-  "description": "Meeting mode for DeepSeek Harness: live transcription, DeepSeek correction with a learned vocabulary, and in-meeting answers.",
+  "version": "0.8.1",
+  "description": "Meeting Crew is a Chinese and English AI meeting assistant for DeepSeek Harness with live transcription, split-view assistance, and meeting summaries.",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "meeting-assistant",
+    "live-transcription",
+    "meeting-notes",
+    "speaker-diarization",
+    "bilingual"
+  ],
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -17,6 +26,7 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
+    "README.en.md",
     "assets/screenshots",
     "scripts/service.mjs",
     "scripts/background-web.mjs"

@@ -10,15 +10,17 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-307552?style=flat" alt="MIT 许可证"></a>
-  <a href="https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0"><img src="https://img.shields.io/badge/Release-v0.8.0%20Preview-405da2?style=flat&amp;logo=github" alt="v0.8.0 公开预览版"></a>
+  <a href="https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.1"><img src="https://img.shields.io/badge/Release-v0.8.1%20Preview-405da2?style=flat&amp;logo=github" alt="v0.8.1 公开预览版"></a>
   <a href="#安装"><img src="https://img.shields.io/badge/DSH%20Web-0.2.2--rc.5-545f8d?style=flat" alt="已验证 DSH Web 0.2.2-rc.5"></a>
+  <a href="mode/README.en.md#english-and-chinese"><img src="https://img.shields.io/badge/Language-EN%20%2F%20ZH-307552?style=flat" alt="支持中英文"></a>
 </p>
 
 <p align="center">
   <a href="#安装"><strong>快速安装</strong></a> ·
   <a href="#首次配置">首次配置</a> ·
   <a href="#功能预览">功能预览</a> ·
-  <a href="https://github.com/Violet-Amethyst/meeting-crew/issues">问题反馈</a>
+  <a href="https://github.com/Violet-Amethyst/meeting-crew/issues">问题反馈</a> ·
+  <a href="mode/README.en.md">English</a>
 </p>
 
 ## 安装
@@ -31,7 +33,7 @@
 请把 Meeting Crew 安装到当前 DeepSeek Harness 的 Web 配置。先运行 dsh --version 确认宿主版本。
 如果需要权限，请先提示我审批。使用以下命令安装：
 
-dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.1/dsh-meeting-mode-0.8.1.tgz
 
 安装后确认插件已加入 Web 配置，并告诉我如何重启 Harness、从侧边栏打开「会议模式」。
 ```
@@ -41,10 +43,10 @@ dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/rel
 在运行 DeepSeek Harness 的电脑上执行。
 
 ```sh
-dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.0/dsh-meeting-mode-0.8.0.tgz
+dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/releases/download/v0.8.1/dsh-meeting-mode-0.8.1.tgz
 ```
 
-重启 DeepSeek Harness，从侧边栏打开「会议模式」。公开预览版建议使用 DSH Web `0.2.2-rc.5`。`0.2.3-alpha.3` 已验证安装和会议入口，历史转写和识别服务仍在验证中。[下载预览版与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0)
+重启 DeepSeek Harness，从侧边栏打开「会议模式」。公开预览版建议使用 DSH Web `0.2.2-rc.5`。上一版在 `0.2.3-alpha.3` 验证了安装和会议入口。[下载预览版与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.1)
 
 ## 首次配置
 
@@ -77,6 +79,7 @@ dsh plugin --profile web add https://github.com/Violet-Amethyst/meeting-crew/rel
 </p>
 
 - **分屏协助。** 一边读转写，一边与 AI 对话。拖动中间的分隔条可调整高度，双击恢复等分。
+- **中英文。** 界面跟随 Harness 的显示语言，转写和新生成的纪要可按会议语种使用中文或英文。[语言说明](mode/README.md#中英文支持)
 - **识别与校准。** 两项服务可分别选择。插件提供 xAI、AssemblyAI、网易有道智云、阿里云百炼、腾讯云和火山引擎豆包语音的配置入口。[云服务配置](mode/README.md#云服务配置)
 - **词典与用量。** 已确认的术语可供支持词汇提示的服务使用。「轨迹」和「会议控制」显示单场与累计用量，费用按公开费率估算。
 

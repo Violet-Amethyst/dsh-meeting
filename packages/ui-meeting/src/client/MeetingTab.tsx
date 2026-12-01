@@ -12,6 +12,7 @@ import { saveRecording } from './meeting-download.ts'
 import { SpeechServicePickers } from './SpeechSetup.tsx'
 import { MeetingLanguages, rememberedLanguage, rememberLanguage } from './MeetingLanguages.tsx'
 import { BASIC_SPEECH_LANGUAGES, chooseSpeechLanguage } from '../../../asr/asr/src/languages.ts'
+import { speakerLabel } from './speaker-label.ts'
 import css from './meeting.module.css'
 
 /** Sidebar tab owner props, framework hooks, and the injected meeting model. */
@@ -275,7 +276,7 @@ export function MeetingTab({ useMeetingState, view, browser, speechServices, ope
         <span className={css.muted}>{t('uplink')}: {t(uplinkKey(state.uplinks[source]))}</span>
         <meter className={css.meter} min={0} max={1} value={levels[source] ?? 0} aria-label={t('level')} />
       </div>)}
-      {state.partials.map(partial => <p key={partial.source} className={css.partialLine}><span className={css.speaker}>{partial.speaker === 'me' ? t('me') : partial.speaker.replace(/^S(\d+)$/, 'Speaker $1')}</span> {partial.text}</p>)}
+      {state.partials.map(partial => <p key={partial.source} className={css.partialLine}><span className={css.speaker}>{speakerLabel(partial.speaker, t)}</span> {partial.text}</p>)}
       <p className={css.muted}>{t('hint')}</p>
     </div>}
 

@@ -812,6 +812,7 @@ var zh = {
   assistProviderDefault: "\u6A21\u578B\u9ED8\u8BA4",
   assistAI: "AI \u4EE3\u6211\u56DE\u7B54",
   assistUnknown: "\u672A\u77E5\u53D1\u8A00\u4EBA",
+  speakerNumber: "\u8BF4\u8BDD\u4EBA {number}",
   assistStatus_pending: "\u7B49\u5F85\u4E2D",
   assistStatus_complete: "\u5DF2\u5B8C\u6210",
   assistStatus_failed: "\u5931\u8D25",
@@ -1024,6 +1025,7 @@ var en = {
   assistProviderDefault: "Model default",
   assistAI: "Suggested reply",
   assistUnknown: "Unknown speaker",
+  speakerNumber: "Speaker {number}",
   assistStatus_pending: "Pending",
   assistStatus_complete: "Complete",
   assistStatus_failed: "Failed",
@@ -1078,7 +1080,7 @@ var en = {
   refineHint: "Transcribes the whole recording again and replaces the live transcript.",
   segments: "{count} segments recorded",
   partial: "Transcribing\u2026",
-  noTranscript: "No meeting transcript yet. Open Meeting mode in the right sidebar and start recording.",
+  noTranscript: "No meeting transcript yet. Choose your audio sources and speech provider in Meeting controls, then start the meeting.",
   me: "me",
   keys: "API keys",
   keyConfigured: "Configured",
@@ -1897,6 +1899,14 @@ function MeetingLanguages({ supported, selected, choose, disabled, configured, t
   ] });
 }
 
+// packages/ui-meeting/src/client/speaker-label.ts
+function speakerLabel(speaker, t) {
+  if (speaker === "me") return t("me");
+  const number4 = /^S(\d+)$/.exec(speaker)?.[1];
+  if (number4 !== void 0) return t("speakerNumber", { number: number4 });
+  return speaker && speaker !== "unknown" ? speaker : t("assistUnknown");
+}
+
 // packages/ui-meeting/src/client/MeetingTab.tsx
 var import_jsx_runtime4 = require("react/jsx-runtime");
 var FRAMES_PER_SECOND = 10;
@@ -2214,7 +2224,7 @@ function MeetingTab({ useMeetingState, view, browser, speechServices, openSpeech
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("meter", { className: meeting_default.meter, min: 0, max: 1, value: levels[source] ?? 0, "aria-label": t("level") })
       ] }, source)),
       state.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("p", { className: meeting_default.partialLine, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.speaker, children: partial2.speaker === "me" ? t("me") : partial2.speaker.replace(/^S(\d+)$/, "Speaker $1") }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: meeting_default.speaker, children: speakerLabel(partial2.speaker, t) }),
         " ",
         partial2.text
       ] }, partial2.source)),
@@ -2816,14 +2826,11 @@ function formatClock(ms) {
   const minutes = Math.floor(seconds / 60) % 60;
   return hours > 0 ? `${String(hours)}:${pad3(minutes)}:${pad3(seconds % 60)}` : `${String(minutes)}:${pad3(seconds % 60)}`;
 }
-function speakerLabel(speaker, me) {
-  return speaker === "me" ? me : speaker.replace(/^S(\d+)$/, "Speaker $1");
-}
-function saveTranscript(rows, startedAt, me) {
+function saveTranscript(rows, startedAt, t) {
   const when = new Date(startedAt);
   const date5 = `${when.getFullYear()}-${pad3(when.getMonth() + 1)}-${pad3(when.getDate())}`;
   const time3 = `${pad3(when.getHours())}${pad3(when.getMinutes())}${pad3(when.getSeconds())}`;
-  const lines = rows.filter((row) => row.text.trim()).map((row) => `[${formatClock(row.startMs)}] ${speakerLabel(row.speaker, me)}  ${row.text.trim()}`);
+  const lines = rows.filter((row) => row.text.trim()).map((row) => `[${formatClock(row.startMs)}] ${speakerLabel(row.speaker, t)}  ${row.text.trim()}`);
   const url2 = URL.createObjectURL(new Blob([lines.join("\n\n"), "\n"], { type: "text/plain;charset=utf-8" }));
   try {
     requestDownload(url2, `meeting-${date5}-${time3}-transcript.txt`);
@@ -2861,7 +2868,7 @@ function MeetingView2({ useTranscript, useMeetingState, onRefine, recordings, t 
         ...recordings === void 0 ? {} : { recordings },
         ...onRefine === void 0 ? {} : { onRefine },
         children: meeting.meetingId === activeId && live.partials.map((partial2) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("p", { className: meeting_default.rowPartial, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(partial2.speaker)].join(" "), children: speakerLabel(partial2.speaker, t("me")) }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(partial2.speaker)].join(" "), children: speakerLabel(partial2.speaker, t) }),
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.text, children: partial2.text })
         ] }, partial2.source))
       },
@@ -2906,7 +2913,7 @@ function MeetingBlock({ meeting, live, player, children, onRefine, recordings, t
           });
         }, children: t("downloadRecording") }),
         hasTranscript && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.playMeeting, onClick: () => {
-          saveTranscript(rows, meeting.startedAt, t("me"));
+          saveTranscript(rows, meeting.startedAt, t);
         }, children: t("downloadTranscript") })
       ] }),
       downloadError !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: meeting_default.playerError, role: "alert", children: t("recordingFailed", { message: downloadError }) })
@@ -2915,7 +2922,7 @@ function MeetingBlock({ meeting, live, player, children, onRefine, recordings, t
       playable ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: meeting_default.clockButton, "aria-label": t("playerPlayFrom", { time: formatClock(row.startMs) }), onClick: () => {
         player.playFrom(meeting.meetingId, row.startMs);
       }, children: formatClock(row.startMs) }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.clock, children: formatClock(row.startMs) }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(row.speaker)].join(" "), children: speakerLabel(row.speaker, t("me")) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: [meeting_default.speaker, speakerColorClass(row.speaker)].join(" "), children: speakerLabel(row.speaker, t) }),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: meeting_default.text, children: row.parts.map((part, index) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react6.Fragment, { children: [
         index > 0 && speechTextSeparator(row.parts[index - 1]?.text ?? "", part.text),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
@@ -3104,10 +3111,9 @@ var import_dsh_client_ui_primitives5 = require("@deepseek-ai/dsh-client-ui-primi
 var import_jsx_runtime10 = require("react/jsx-runtime");
 function AssistHumanBubble({ item, t }) {
   const { speaker } = item.group.segments[0];
-  const label = speaker === "me" ? t("me") : speaker.replace(/^S(\d+)$/, "Speaker $1") || t("assistUnknown");
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("article", { className: `${assist_default.human} ${speakerColorClass(speaker)}`, "data-assist-side": "human", "data-assist-speaker": speaker === "me" ? "me" : "other", "data-assist-id": item.id, children: [
     /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("header", { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("strong", { children: speakerLabel(speaker, t) }),
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("time", { dateTime: new Date(item.createdAt).toISOString(), children: new Date(item.createdAt).toLocaleTimeString() })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { children: item.group.text })
