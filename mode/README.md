@@ -1,12 +1,22 @@
 # Meeting Crew · 会议助手
 
-在 DeepSeek Harness 中实时转写会议、按说话人整理发言、查看回复建议，并生成会议纪要。
+![Meeting Crew 会议助手宣传插画](assets/screenshots/meeting-crew-market-cover.jpg)
 
-Live meeting transcription, speaker labels, reply suggestions, and summaries in DeepSeek Harness.
+项目同步、产品评审或访谈时，Meeting Crew 把发言实时整理成带时间戳的转写。遇到需要追问的地方，可以一边看转写，一边向 AI 提问。散会后可以回看纪要，也可以导出录音和逐字记录。
 
-![会议转写示例，使用虚构数据](assets/screenshots/meeting-transcript.png)
+[安装与版本说明](https://github.com/Violet-Amethyst/meeting-crew/releases/tag/v0.8.0) · [首次配置图解](https://github.com/Violet-Amethyst/meeting-crew#首次配置) · [English](README.en.md)
 
-[上下分屏示例](assets/screenshots/meeting-split.png) · [会议纪要示例](assets/screenshots/meeting-summary.png) · [语音服务配置示例](assets/screenshots/provider-setup.png)
+## 从开会到回看
+
+| 环节 | 可以做什么 |
+| --- | --- |
+| **实时转写** | 采集麦克风或系统音频，按说话人分色，点击时间戳回听对应片段。 |
+| **会中协助** | 上屏看转写，下屏就会议内容提问或查看回复建议。分隔条可以拖动。 |
+| **会后整理** | 查看纪要中的关键决定与后续行动，下载 WAV 录音和 TXT 转写。 |
+
+![会议模式分屏示例，上屏展示按说话人分色的转写，下屏可向 AI 提问](assets/screenshots/meeting-split.png)
+
+*界面截图使用虚构会议内容。* [完整转写界面](assets/screenshots/meeting-transcript.png) · [会议纪要](assets/screenshots/meeting-summary.png) · [语音服务配置](assets/screenshots/provider-setup.png)
 
 ## 首次配置
 
